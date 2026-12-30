@@ -105,7 +105,7 @@ fn draw(renderer: &mut PageRenderer, page: usize, scale: f32) -> Option<Arc<Rend
     }
     let mut bytes = out.rgba.to_vec();
     // GPUI wants blue before red.
-    for pixel in bytes.chunks_exact_mut(4) {
+    for pixel in bytes.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
     }
     let picture = RgbaImage::from_raw(out.width, out.height, bytes)?;
@@ -120,7 +120,7 @@ mod tests {
     fn the_sample_opens_and_its_first_page_is_drawn() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/sample.pdf");
         let (tx, rx) = async_channel::unbounded();
-        let doc = Document::open(&path, tx).ok().expect("the sample opens");
+        let doc = Document::open(&path, tx).expect("the sample opens");
         assert_eq!(doc.pages.len(), 3);
         doc.ask(0, 400);
         let drawn = rx.recv_blocking().expect("an answer");
