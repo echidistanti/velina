@@ -117,7 +117,7 @@ impl Comic {
         let Some(kind) = kind(path).map_err(|e| words(&e))? else {
             return Ok(None);
         };
-        let mut rar = None;
+        let mut solid = false;
         let all: Vec<String> = match kind {
             Kind::Zip => {
                 let zip = zip(path).map_err(|e| words(&e))?;
@@ -127,9 +127,8 @@ impl Comic {
             }
             Kind::Rar => {
                 let reader = ArchiveReader::open(path).map_err(|e| words(&e))?;
-                let names = reader.entries().map(|e| e.metadata().name().to_owned()).collect();
-                rar = Some(reader);
-                names
+                solid = reader.is_solid();
+                reader.entries().map(|e| e.metadata().name().to_owned()).collect()
             }
         };
         // Books and office documents are ZIP archives with pictures too, but not comics.
@@ -144,12 +143,11 @@ impl Comic {
         if pages.is_empty() {
             return Err("no pictures inside".into());
         }
-        let unpacked = match rar {
-            Some(reader) if reader.is_solid() => {
-                let names = pages.iter().map(|&ix| all[ix].replace('\\', "/")).collect();
-                Some(Unpacked::start(reader, &pages, names).map_err(|e| words(&e))?)
-            }
-            _ => None,
+        let unpacked = if solid {
+            let names = pages.iter().map(|&ix| all[ix].replace('\\', "/")).collect();
+            Some(Unpacked::start(path.to_owned(), &pages, names).map_err(|e| words(&e))?)
+        } else {
+            None
         };
         Ok(Some(Self {
             path: path.to_owned(),
@@ -172,14 +170,12 @@ impl Comic {
 }
 
 impl Unpacked {
-    fn start(mut reader: ArchiveReader, pages: &[usize], names: Vec<String>) -> io::Result<Self> {
+    fn start(path: PathBuf, pages: &[usize], names: Vec<String>) -> io::Result<Self> {
         // Not deleted by itself: `clear` does it, once the thread is still.
         let folder = tempfile::Builder::new().prefix("velina-").tempdir()?.keep();
         let mut wanted = pages.to_vec();
         // In the order they are packed, so that one pass is enough.
         wanted.sort_unstable();
-        let all: Vec<_> = reader.entries().map(|e| e.id()).collect();
-        let ids: Vec<_> = wanted.iter().filter_map(|&ix| all.get(ix).copied()).collect();
         let (stop, done) = (CancelToken::new(), Arc::new(AtomicBool::new(false)));
         let options = ExtractOptions::new()
             .max_unpacked_bytes(Some(BIGGEST))
@@ -187,8 +183,14 @@ impl Unpacked {
             .with_cancel(stop.clone());
         let (into, over) = (folder.clone(), done.clone());
         std::thread::spawn(move || {
+            let unpack = || {
+                let mut reader = ArchiveReader::open(&path)?;
+                let all: Vec<_> = reader.entries().map(|e| e.id()).collect();
+                let ids: Vec<_> = wanted.iter().filter_map(|&ix| all.get(ix).copied()).collect();
+                reader.extract_ids_with(&ids, &into, options)
+            };
             // The pages left out are looked for in the archive itself, and there they fail one by one.
-            if let Err(e) = reader.extract_ids_with(&ids, &into, options) {
+            if let Err(e) = unpack() {
                 eprintln!("Velina: unpacking stopped: {e}");
             }
             over.store(true, Order::Release);

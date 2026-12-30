@@ -218,8 +218,11 @@ impl Document {
         let sizes = match &source {
             Source::Comic(comic) => {
                 let (out, sizes) = async_channel::unbounded();
-                let (shelf, count) = (Shelf::new(comic.clone()), comic.count());
-                std::thread::spawn(move || measure(shelf, count, &out));
+                let comic = comic.clone();
+                std::thread::spawn(move || {
+                    let count = comic.count();
+                    measure(Shelf::new(comic), count, &out);
+                });
                 Some(sizes)
             }
             Source::Pdf { .. } => None,
