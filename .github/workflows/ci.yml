@@ -92,4 +92,4 @@ jobs:
           test "$GITHUB_REF_NAME" = "v$v"
           app="dist/Velina-$v-x86_64.AppImage"
           test -f "$app"; test -f "$app.zsync"
-          gh release create "v$v" "$app" "$app.zsync" --verify-tag --title "Velina $v" --generate-notes
+          gh release create "v$v" "$app" "$app.zsync" --verify-tag --title "Velina $v" --notes-file "docs/notes/$v.md"
