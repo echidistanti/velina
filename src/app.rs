@@ -355,7 +355,8 @@ impl Velina {
         if now == self.laid {
             return;
         }
-        let zoomed = self.laid.2 != self.zoom;
+        // A page wider than the window starts centred: after a zoom, and when the file is opened.
+        let zoomed = self.laid.2 != self.zoom || self.laid.0 == px(0.0);
         self.laid = now;
         self.list.remeasure();
         let widest = match &self.state {
