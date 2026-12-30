@@ -63,7 +63,7 @@ jobs:
           path: dist
       - run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb xfwm4 dbus-x11 xdotool xclip imagemagick zip rar mesa-vulkan-drivers libgl1-mesa-dri libegl1
+          sudo apt-get install -y xvfb xfwm4 dbus-x11 xdotool xclip imagemagick zip rar python3-pypdf mesa-vulkan-drivers libgl1-mesa-dri libegl1
       - run: xvfb-run -a -s "-screen 0 1700x1000x24" bash .github/opens.sh dist/*.AppImage opened
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()

@@ -101,11 +101,11 @@ xdotool key F9; sleep 1; xdotool key ctrl+q; wait $pid || true; sleep 1
 "$app" >> "$out/log.txt" 2>&1 & pid=$!; sleep 8
 import -window root "$out/30-empty.png"
 
-# Closed with the button right after moving, the place is kept. Two pages at a time, the third is alone at the end.
+# Closed with the button right after moving, the place is kept. One page at a time again: two are short enough for the last to stay under the first.
 xdotool key ctrl+q; wait $pid || true
 "$app" "$PWD/tests/data/sample.pdf" >> "$out/log.txt" 2>&1 & pid=$!; sleep 10
 xdotool windowactivate --sync "$(xdotool search --onlyvisible --class velina | head -1)" || true
-xdotool key Home; sleep 2; xdotool key End; sleep 0.2; xdotool mousemove 896 39 click 1
+xdotool key ctrl+3; sleep 1; xdotool key Home; sleep 2; xdotool key End; sleep 0.2; xdotool mousemove 896 39 click 1
 wait $pid || true
 closed="$(python3 -c "import json; print([e['place']['page'] for f, e in json.load(open('$VELINA_HOME/places.json')).items() if f.endswith('sample.pdf')])")"; echo "closed on $closed"
 
@@ -120,8 +120,35 @@ xdotool key ctrl+2; sleep 1; xdotool key F9; sleep 4
 import -window root "$out/31-broken-pages.png"
 kill -0 $pid
 
-# Comics: a big CBZ, that has to open at once, and a solid CBR made by the real RAR. Page 5 is a double one.
+# A form: filled with the keyboard from the first field on, saved, and read by another program. There are no file dialogs
+# here, so the copy goes next to the original. Then a date that is none, and the question before closing.
 xdotool key ctrl+q; wait $pid || true
+forms=$(mktemp -d); cp tests/data/form.pdf "$forms/form.pdf"
+"$app" "$forms/form.pdf" >> "$out/log.txt" 2>&1 & pid=$!; sleep 10
+xdotool windowactivate --sync "$(xdotool search --onlyvisible --class velina | head -1)" || true
+import -window root "$out/32-form.png"
+typed() { xdotool type --delay 40 "$1"; sleep 0.3; xdotool key Tab; sleep 0.3; }
+xdotool mousemove 373 268 click 1; sleep 1
+typed "Mario Rossi"; typed "abcde"; typed "31/12/2026"; typed "10.5"; typed "2"
+xdotool key space; sleep 0.5; xdotool key Tab; sleep 0.3; xdotool key Tab; sleep 0.3; xdotool key space; sleep 0.5
+xdotool key Tab; sleep 0.3; xdotool key Tab; sleep 0.3; xdotool key space; sleep 1
+import -window root "$out/33-choices.png"
+xdotool key Down; xdotool key Down; xdotool key Down; sleep 0.3; xdotool key Return; sleep 0.5; xdotool key Tab; sleep 0.5
+xdotool type --delay 40 "one"; xdotool key Return; typed "two"; xdotool type --delay 40 "Napoli"; sleep 1
+import -window root "$out/34-second-page.png"
+xdotool key ctrl+shift+s; sleep 4; xdotool key Escape; xdotool key Home; sleep 3
+import -window root "$out/35-filled.png"
+filled="$(python3 .github/fields.py "$forms/form filled.pdf" || true)"; echo "$filled"
+cmp tests/data/form.pdf "$forms/form.pdf"
+xdotool mousemove 330 354 click 1; sleep 1; xdotool key ctrl+a; xdotool type --delay 40 "soon"; xdotool key Return; sleep 1
+import -window root "$out/36-refused.png"
+xdotool mousemove 896 39 click 1; sleep 2
+import -window root "$out/37-question.png"
+xdotool key Escape; sleep 1; kill -0 $pid; xdotool key ctrl+q; sleep 1; xdotool key shift+Tab; xdotool key Return; sleep 2
+if kill -0 $pid 2> /dev/null; then echo "still open"; fi
+
+# Comics: a big CBZ, that has to open at once, and a solid CBR made by the real RAR. Page 5 is a double one.
+kill $pid 2> /dev/null || true; wait $pid || true
 comic=$(mktemp -d); mkdir "$comic/pages"
 for n in $(seq 1 12); do
   size=1400x2100; if [ "$n" = 5 ]; then size=2800x2100; fi
@@ -154,3 +181,4 @@ echo "left behind: $(ls -d /tmp/velina-*/ 2> /dev/null | grep -v velina-home || 
 # Last, so that the pictures are all there to look at.
 grep -q "line 3" <<< "$copied"
 test "$closed" = "[2]"
+grep -qx "name=Mario Rossi code=abcde date=31/12/2026 total=12.5 agree=/Yes colour=/green city=Torino notes=one two place=Napoli" <<< "$filled"

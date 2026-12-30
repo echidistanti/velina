@@ -16,6 +16,11 @@ estratto mentre leggi in una cartella temporanea, cancellata alla chiusura.
 Il menu "⋯" ha tutti i comandi, i file recenti, la luce della pagina (normale, seppia, notte) e la dimensione dei testi
 della finestra. Alt+← torna dove eri prima di un salto.
 
+Compila i moduli PDF direttamente sulla pagina: Tab passa da un campo all'altro, Spazio segna le caselle e apre gli
+elenchi. "Salva con nome" (Ctrl+Maiusc+S) scrive una copia, l'originale non viene mai toccato. Non esegue JavaScript: i
+totali e i formati più comuni funzionano, i calcoli scritti a mano dall'autore no. I moduli che solo Adobe Reader sa
+aprire (XFA dinamici) non si possono compilare. Quello che scrivi in un campo password non finisce nella copia.
+
 Da fare: link, ricarica automatica, "Apri con…".
 
 ## Tasti

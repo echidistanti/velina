@@ -137,6 +137,7 @@ impl Velina {
             row.child(self.tool("back", "back", w.back, None, p, cx, |app, _, cx| app.go_back(true, cx)))
                 .child(div().w(u(6.0)).flex_shrink_0())
         })
+        .children(self.save_button(wide >= px(1000.0), p, cx))
         .when(doc.has_text(), |row| row.child(self.find_box(wide >= px(660.0), p, cx)))
         .child(self.more(p, cx))
         .into_any_element()

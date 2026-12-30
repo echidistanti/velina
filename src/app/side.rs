@@ -74,12 +74,15 @@ impl Velina {
                 let going = this.update(cx, |app, cx| {
                     // One in the light of before is no use now.
                     if app.turn == turn && tone == app.toned {
-                        match thumb {
+                        let before = match thumb {
                             Thumb::Drawn(picture) => app.column.small.insert(page, Small::Drawn(picture)),
                             Thumb::Failed => app.column.small.insert(page, Small::Failed),
                             // Asked again if it comes back in view.
                             Thumb::Skipped => app.column.small.remove(&page),
                         };
+                        if let Some(Small::Drawn(old)) = before {
+                            cx.drop_image(old, None);
+                        }
                         cx.notify();
                     }
                     app.turn == turn
@@ -215,6 +218,22 @@ impl Velina {
             .collect()
     }
 
+    /// Has a page drawn in small, again if it was already; not one that nobody has looked at.
+    pub(super) fn ask_small(&self, ix: usize, window: &Window) {
+        let State::Open(doc) = &self.state else {
+            return;
+        };
+        if let (Some(&(w, h)), Some(wants), true) = (
+            doc.pages.get(ix),
+            &self.column.wants,
+            self.column.small.contains_key(&ix),
+        ) {
+            let width = w * (BOX.0 / w).min(BOX.1 / h) * window.scale_factor();
+            // With the thread gone the pages stay as they are, and can still be pressed.
+            let _ = wants.send((ix, (width.ceil() as u32, self.toned, self.filling.edition(ix))));
+        }
+    }
+
     fn small_page(
         &mut self,
         ix: usize,
@@ -229,12 +248,9 @@ impl Velina {
         let &(w, h) = doc.pages.get(ix)?;
         let paper = cx.global::<Settings>().tone.paper(!doc.has_text());
         let fit = (BOX.0 / w).min(BOX.1 / h);
-        if !self.column.small.contains_key(&ix)
-            && let Some(wants) = &self.column.wants
-        {
-            // With the thread gone the pages stay white, and can still be pressed.
-            let _ = wants.send((ix, ((w * fit * window.scale_factor()).ceil() as u32, self.toned)));
+        if !self.column.small.contains_key(&ix) {
             self.column.small.insert(ix, Small::Asked);
+            self.ask_small(ix, window);
         }
         let picture = match self.column.small.get(&ix) {
             Some(Small::Drawn(picture)) => Some(picture.clone()),

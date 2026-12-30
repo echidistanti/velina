@@ -50,6 +50,7 @@ impl Velina {
     pub(super) fn more(&self, p: Pal, cx: &mut Context<Self>) -> AnyElement {
         let w = self.words;
         let open = matches!(self.state, State::Open(_));
+        let form = self.has_form();
         let text_too = matches!(&self.state, State::Open(doc) if doc.has_text());
         let (zoom, spread, side) = (self.zoom, self.spread, self.side.is_some());
         let (past, ahead) = (!self.past.is_empty(), !self.ahead.is_empty());
@@ -70,6 +71,9 @@ impl Velina {
                 if !files.is_empty() {
                     let (files, app) = (files.clone(), app.clone());
                     menu = menu.submenu(w.recents, window, cx, move |menu, _, _| recent(menu, &files, &app));
+                }
+                if form {
+                    menu = menu.menu(bare(w.form_save), Box::new(SaveAs));
                 }
                 if open {
                     menu = menu
@@ -201,10 +205,10 @@ impl Velina {
     }
 
     /// For a moment, over the page: what the keys do now that the toolbar is gone, or about to go.
-    pub(super) fn tell(&mut self, what: &'static str, cx: &mut Context<Self>) {
+    pub(super) fn tell(&mut self, what: impl Into<SharedString>, cx: &mut Context<Self>) {
         self.told += 1;
         let this_one = self.told;
-        self.notice = Some(what);
+        self.notice = Some(what.into());
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(Duration::from_millis(3500)).await;
             // The window may be gone, or be saying something else.
@@ -220,7 +224,7 @@ impl Velina {
     }
 
     pub(super) fn notice(&self, p: Pal) -> Option<AnyElement> {
-        let words = self.notice?;
+        let words = self.notice.clone()?;
         Some(
             div()
                 .absolute()
@@ -233,12 +237,13 @@ impl Velina {
                     div()
                         .px(u(16.0))
                         .py(u(8.0))
-                        .rounded_full()
+                        .mx(u(16.0))
+                        .rounded(u(18.0))
                         .bg(p.panel)
                         .border_1()
                         .border_color(p.line)
                         .shadow_lg()
-                        .child(text(words, 14.0, p.text)),
+                        .child(text(words, 14.0, p.text).text_center()),
                 )
                 .into_any_element(),
         )

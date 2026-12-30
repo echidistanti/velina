@@ -1590,7 +1590,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -3469,7 +3469,7 @@ dependencies = [
  "js-sys",
  "log",
  "wasm-bindgen",
- "windows-core 0.62.2",
+ "windows-core 0.57.0",
 ]
 
 [[package]]
@@ -5165,6 +5165,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "pdfcraft-content"
+version = "0.24.0"
+source = "git+https://github.com/storytold/pdfcraft?rev=58b865115e42fe941dddc5390461ee21bd1e87f5#58b865115e42fe941dddc5390461ee21bd1e87f5"
+dependencies = [
+ "craft-pdf",
+]
+
+[[package]]
 name = "pdfcraft-cos"
 version = "0.24.0"
 source = "git+https://github.com/storytold/pdfcraft?rev=58b865115e42fe941dddc5390461ee21bd1e87f5#58b865115e42fe941dddc5390461ee21bd1e87f5"
@@ -5186,9 +5194,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "pdfcraft-forms"
+version = "0.24.0"
+source = "git+https://github.com/storytold/pdfcraft?rev=58b865115e42fe941dddc5390461ee21bd1e87f5#58b865115e42fe941dddc5390461ee21bd1e87f5"
+dependencies = [
+ "pdfcraft-content",
+ "pdfcraft-cos",
+ "pdfcraft-fonts",
+ "pdfcraft-model",
+ "thiserror 2.0.24",
+]
+
+[[package]]
 name = "pdfcraft-geom"
 version = "0.24.0"
 source = "git+https://github.com/storytold/pdfcraft?rev=58b865115e42fe941dddc5390461ee21bd1e87f5#58b865115e42fe941dddc5390461ee21bd1e87f5"
+
+[[package]]
+name = "pdfcraft-model"
+version = "0.24.0"
+source = "git+https://github.com/storytold/pdfcraft?rev=58b865115e42fe941dddc5390461ee21bd1e87f5#58b865115e42fe941dddc5390461ee21bd1e87f5"
+dependencies = [
+ "pdfcraft-cos",
+]
 
 [[package]]
 name = "pdfcraft-render"
@@ -5634,7 +5662,7 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -6988,7 +7016,7 @@ dependencies = [
  "getrandom 0.4.4",
  "once_cell",
  "rustix",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -7594,6 +7622,8 @@ dependencies = [
  "fast_image_resize",
  "gpui-kit",
  "image",
+ "pdfcraft-cos",
+ "pdfcraft-forms",
  "pdfcraft-render",
  "rar-rs",
  "serde",

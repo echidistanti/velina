@@ -210,20 +210,27 @@ impl Velina {
 
     /// Brings the current match into view, a third of the way down.
     fn show_match(&mut self) {
-        let State::Open(doc) = &self.state else {
-            return;
-        };
         let Some((page, i)) = self.reading.current else {
             return;
         };
-        let (Some(&(w, _)), Some(text), Some(found)) = (
-            doc.pages.get(page),
+        let (Some(text), Some(found)) = (
             self.reading.text(page),
             self.reading.matches.get(&page).and_then(|m| m.get(i)),
         ) else {
             return;
         };
-        let Some(&[x0, y0, x1, _]) = text.line_rects(found.clone()).first() else {
+        let Some(&rect) = text.line_rects(found.clone()).first() else {
+            return;
+        };
+        self.bring(page, rect);
+    }
+
+    /// Scrolls to a part of a page, a third of the way down.
+    pub(super) fn bring(&mut self, page: usize, [x0, y0, x1, _]: [f32; 4]) {
+        let State::Open(doc) = &self.state else {
+            return;
+        };
+        let Some(&(w, _)) = doc.pages.get(page) else {
             return;
         };
         let scale = f32::from(self.size(page).0) / w;
@@ -242,8 +249,11 @@ impl Velina {
         }
     }
 
-    /// Escape: leaves the presentation, or the search, or full screen, or lets the selection go.
+    /// Escape: leaves the field being filled, or the presentation, or the search, or full screen, or lets the selection go.
     pub(super) fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.dismiss_form(window, cx) {
+            return;
+        }
         if self.presenting.is_some() {
             self.cycle_screen(window, cx);
             return;
@@ -337,7 +347,7 @@ impl Velina {
     }
 
     /// Where the pages of a row on screen are, worked out as `row` lays them out.
-    fn sheets(&self, row: usize) -> Option<Vec<(usize, Bounds<Pixels>)>> {
+    pub(super) fn sheets(&self, row: usize) -> Option<Vec<(usize, Bounds<Pixels>)>> {
         let room = self.list.bounds_for_item(row)?;
         let sizes: Vec<_> = self.rows.pages(row).map(|ix| (ix, self.size(ix))).collect();
         let width = sizes.iter().fold(px(0.0), |sum, (_, size)| sum + size.0);
@@ -449,6 +459,9 @@ impl Velina {
         // The column lies over the pages in a narrow window: done with it.
         if self.floating && self.side.is_some() {
             self.show_side(None, cx);
+            return;
+        }
+        if self.press_form(event.position, window, cx) {
             return;
         }
         // So that Ctrl+C copies from the pages, not from the field to find.

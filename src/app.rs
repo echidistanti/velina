@@ -1,6 +1,7 @@
 //! The window: one bar at the top and the pages under it, one after the other.
 
 mod bars;
+mod forms;
 mod menu;
 mod reading;
 mod side;
@@ -31,6 +32,10 @@ gpui_kit::actions!(
     velina,
     [
         Open,
+        SaveAs,
+        NextField,
+        PreviousField,
+        PressField,
         Quit,
         FullScreen,
         PageDown,
@@ -72,6 +77,16 @@ pub fn bind_keys(cx: &mut App) {
     let pages = Some("Velina && !Input");
     cx.bind_keys([
         KeyBinding::new("ctrl-o", Open, here),
+        // The menu writes the last one.
+        KeyBinding::new("ctrl-s", SaveAs, here),
+        KeyBinding::new("ctrl-shift-s", SaveAs, here),
+        // While filling a form. The library has other uses for Tab in a text.
+        KeyBinding::new("tab", NextField, Some("Field")),
+        KeyBinding::new("shift-tab", PreviousField, Some("Field")),
+        KeyBinding::new("tab", NextField, Some("Field > Input")),
+        KeyBinding::new("shift-tab", PreviousField, Some("Field > Input")),
+        KeyBinding::new("enter", PressField, Some("Field && !Input")),
+        KeyBinding::new("space", PressField, Some("Field && !Input")),
         KeyBinding::new("ctrl-q", Quit, here),
         KeyBinding::new("f11", FullScreen, here),
         KeyBinding::new("pagedown", PageDown, pages),
@@ -147,7 +162,7 @@ pub struct Velina {
     recents: Vec<PathBuf>,
     /// The light the pages were last drawn in.
     toned: Tone,
-    notice: Option<&'static str>,
+    notice: Option<SharedString>,
     /// Counts the notices, so that one does not take away the next.
     told: u64,
     /// Full screen was asked for and has not come yet.
@@ -170,6 +185,7 @@ pub struct Velina {
     saving: bool,
     password: Entity<InputState>,
     reading: reading::Reading,
+    filling: forms::Filling,
     page_field: Entity<InputState>,
     /// While only the page is shown, full screen: the zoom to go back to.
     presenting: Option<Zoom>,
@@ -204,6 +220,8 @@ impl Velina {
             }),
         ];
         watching.push(reading.watch(window, cx));
+        let filling = forms::Filling::new(cx);
+        watching.push(cx.on_focus(&filling.focus, window, Self::enter_form));
         let page_field =
             cx.new(|cx| InputState::new(window, cx).validate(|typed, _| typed.chars().all(|c| c.is_ascii_digit())));
         watching.push(
@@ -222,10 +240,16 @@ impl Velina {
             }),
         );
         let weak = cx.entity().downgrade();
-        window.on_window_should_close(cx, move |_, cx| {
-            // Nothing to remember if the view is already gone.
-            let _ = weak.update(cx, |app, _| app.finish());
-            true
+        window.on_window_should_close(cx, move |window, cx| {
+            // Nothing to ask or to remember if the view is already gone.
+            weak.update(cx, |app, cx| {
+                let closes = app.may_close(window, cx);
+                if closes {
+                    app.finish();
+                }
+                closes
+            })
+            .unwrap_or(true)
         });
         let mut this = Self {
             words: words(),
@@ -260,6 +284,7 @@ impl Velina {
             saving: false,
             password,
             reading,
+            filling,
             page_field,
             presenting: None,
             goto: None,
@@ -353,6 +378,7 @@ impl Velina {
                         app.laid.0 = px(0.0);
                         app.read_text(&doc, turn, cx);
                         app.new_side(&doc, turn, window, cx);
+                        app.tell_form(&doc, cx);
                         app.state = State::Open(doc);
                     }
                     Err(e @ (OpenError::NeedsPassword | OpenError::WrongPassword)) => {
@@ -394,6 +420,7 @@ impl Velina {
         if drawn.failed {
             page.failed = Some(drawn.look);
         }
+        self.filling.settled(drawn.page, drawn.look.2);
         if let Some(picture) = drawn.picture
             && let Some((_, old)) = page.picture.replace((drawn.look, picture))
         {
@@ -517,10 +544,11 @@ impl Velina {
         let &(w, _) = doc.pages.get(ix)?;
         let (width, height) = self.size(ix);
         let wanted = ((f32::from(width) * window.scale_factor()).round().max(1.0) as u32).min(WIDEST);
-        let wanted = (wanted, self.toned);
+        let wanted = (wanted, self.toned, self.filling.edition(ix));
         let paper = self.toned.paper(!doc.has_text());
         self.reading.want(ix);
         let marks = self.marks(ix, f32::from(width) / w, cx);
+        let spots = self.spots(ix, f32::from(width) / w, window, cx);
         let second = self.rows.pages(self.rows.of(ix)).start != ix;
         let page = self.pages.entry(ix).or_default();
         let have = page.picture.as_ref().map(|(at, _)| *at);
@@ -539,6 +567,7 @@ impl Velina {
                 s.child(img(picture.clone()).size_full())
             })
             .children(marks)
+            .children(spots)
             // The fold between two pages, faint enough not to cut a drawing that crosses it.
             .when(second, |s| {
                 let fold = gpui_kit::black().opacity(0.12);
@@ -844,6 +873,7 @@ impl Velina {
         if self.presenting.is_some() || !matches!(self.state, State::Open(_)) {
             return;
         }
+        self.leave_field(window, cx);
         if !window.is_fullscreen() {
             self.entering = true;
             window.toggle_fullscreen();
@@ -923,9 +953,8 @@ impl Velina {
                 w.close.into(),
                 p,
                 move |window, cx| {
-                    // Closed like this, the window does not ask first as when the desktop closes it.
-                    let _ = app.update(cx, |app, _| app.finish());
-                    window.remove_window();
+                    // Nothing to do if the view is already gone.
+                    let _ = app.update(cx, |app, cx| app.close(window, cx));
                 },
             ));
         TitleBar::new()
@@ -999,6 +1028,7 @@ impl Render for Velina {
         let presenting = self.presenting.is_some();
         self.lay_out(window);
         self.follow(cx);
+        self.follow_field(window, cx);
         let body = match &self.state {
             State::Open(doc) => {
                 let here = self.here();
@@ -1036,6 +1066,7 @@ impl Render for Velina {
         });
         let mut column = self.side(p, cx);
         let notice = self.notice(p);
+        let (choices, question) = (self.choices(), self.question(p, cx));
         let height = look::line_height(cx);
         let root = div()
             .id("window")
@@ -1049,7 +1080,11 @@ impl Render for Velina {
             .text_color(p.text)
             .line_height(height)
             .on_action(cx.listener(|app, _: &Open, window, cx| app.choose(window, cx)))
-            .on_action(|_: &Quit, _, cx| cx.quit())
+            .on_action(|_: &Quit, _, cx| crate::quit(cx))
+            .on_action(cx.listener(|app, _: &SaveAs, window, cx| app.save_as(window, cx)))
+            .on_action(cx.listener(|app, _: &NextField, window, cx| app.step_field(true, window, cx)))
+            .on_action(cx.listener(|app, _: &PreviousField, window, cx| app.step_field(false, window, cx)))
+            .on_action(cx.listener(|app, _: &PressField, window, cx| app.press_field(window, cx)))
             .on_action(cx.listener(|app, _: &FullScreen, window, cx| app.cycle_screen(window, cx)))
             .on_action(cx.listener(|app, _: &PageDown, _, cx| {
                 if app.presenting.is_some() {
@@ -1163,6 +1198,8 @@ impl Render for Velina {
                     .children(column.take())
                     .children(notice),
             )
+            .children(choices)
+            .children(question)
             .child(look::drop_cover(w.drop, p));
         let app = cx.entity().downgrade();
         look::drop_zone(root, move |paths, window, cx| {

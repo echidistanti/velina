@@ -2,6 +2,7 @@ mod app;
 mod assets;
 mod comic;
 mod document;
+mod forms;
 mod i18n;
 mod letters;
 mod look;
@@ -12,6 +13,7 @@ mod spread;
 mod tone;
 mod zoom;
 
+use gpui_kit::component::Root;
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Decorations, px, size};
 use std::path::PathBuf;
@@ -42,6 +44,23 @@ pub fn open_window(path: Option<PathBuf>, cx: &mut App) {
         }
     })
     .detach();
+}
+
+/// Closes every window, each asking first if it has something not saved: the last one ends the program.
+pub fn quit(cx: &mut App) {
+    // Not while the window that asked for it is busy.
+    cx.defer(|cx| {
+        for window in cx.windows() {
+            // One already closed needs nothing.
+            let _ = window.update(cx, |root, window, cx| {
+                let view = root.downcast::<Root>().ok().map(|root| root.read(cx).view().clone());
+                match view.and_then(|view| view.downcast::<app::Velina>().ok()) {
+                    Some(app) => app.update(cx, |app, cx| app.close(window, cx)),
+                    None => window.remove_window(),
+                }
+            });
+        }
+    });
 }
 
 fn main() {

@@ -1,10 +1,12 @@
 //! An open file, a PDF or a comic: the sizes of its pages, and a thread of its own that draws them.
 
 use crate::comic::{Comic, Shelf, TALLEST};
+use crate::forms::{Barred, Form, Paper, Refusal};
 use crate::outline::{self, Entry};
 use crate::tone::Tone;
 use gpui_kit::RenderImage;
 use image::{Frame, RgbaImage};
+use pdfcraft_forms::FieldValue;
 use pdfcraft_render::{OpenError, PageRenderer, PageText, RenderConfig, RenderRequest, RequestKind, inspect};
 use std::collections::VecDeque;
 use std::path::Path;
@@ -24,8 +26,8 @@ pub fn near(width: u32) -> usize {
     if width > 2500 { 2 } else { 6 }
 }
 
-/// How a page is drawn: how many pixels wide, and in what light.
-pub type Look = (u32, Tone);
+/// How a page is drawn: how many pixels wide, in what light, and after how many changes to what is written in it.
+pub type Look = (u32, Tone, u32);
 
 struct Ask {
     page: usize,
@@ -76,7 +78,7 @@ pub struct Drawn {
 #[derive(Clone)]
 enum Source {
     Pdf {
-        bytes: Arc<Vec<u8>>,
+        paper: Arc<Paper>,
         config: RenderConfig,
         sizes: Arc<Vec<Size>>,
     },
@@ -85,15 +87,30 @@ enum Source {
 
 /// Draws the pages for one thread.
 enum Painter {
-    Pdf(Box<PageRenderer>, Arc<Vec<Size>>),
+    Pdf {
+        renderer: Box<PageRenderer>,
+        /// How many times the PDF had changed when the renderer read it.
+        read: u32,
+        paper: Arc<Paper>,
+        config: RenderConfig,
+        sizes: Arc<Vec<Size>>,
+    },
     Comic(Box<Shelf>),
 }
 
 impl Painter {
     fn new(source: Source) -> Self {
         match source {
-            Source::Pdf { bytes, config, sizes } => {
-                Self::Pdf(Box::new(PageRenderer::new(bytes, config.on_screen())), sizes)
+            Source::Pdf { paper, config, sizes } => {
+                let (read, bytes) = paper.latest();
+                let config = config.on_screen();
+                Self::Pdf {
+                    renderer: Box::new(PageRenderer::new(bytes, config.clone())),
+                    read,
+                    paper,
+                    config,
+                    sizes,
+                }
             }
             Source::Comic(comic) => Self::Comic(Box::new(Shelf::new(comic))),
         }
@@ -101,16 +118,26 @@ impl Painter {
 
     fn ready(&self, page: usize) -> bool {
         match self {
-            Self::Pdf(..) => true,
+            Self::Pdf { .. } => true,
             Self::Comic(shelf) => shelf.ready(page),
         }
     }
 
     /// The page so many pixels wide, or less, and its size if this is how it is found out.
-    fn draw(&mut self, page: usize, (width, tone): Look, preview: bool) -> Option<(Arc<RenderImage>, Option<Size>)> {
+    fn draw(&mut self, page: usize, (width, tone, _): Look, preview: bool) -> Option<(Arc<RenderImage>, Option<Size>)> {
         let comic = matches!(self, Self::Comic(_));
         let (mut picture, size) = match self {
-            Self::Pdf(renderer, sizes) => {
+            Self::Pdf {
+                renderer,
+                read,
+                paper,
+                config,
+                sizes,
+            } => {
+                let (now, bytes) = paper.latest();
+                if now != *read {
+                    (**renderer, *read) = (PageRenderer::new(bytes, config.clone()), now);
+                }
                 let &(w, h) = sizes.get(page)?;
                 let scale = (width as f32 / w).min(TALLEST / h);
                 (draw(renderer, page, scale, preview)?, None)
@@ -134,6 +161,8 @@ pub struct Document {
     /// Width and height of each page, in points. In a comic, a guess until `sizes` says.
     pub pages: Vec<Size>,
     pub outline: Vec<Entry>,
+    /// The form, if there is one to fill, or why it cannot be.
+    pub form: Result<Option<Form>, Barred>,
     asks: mpsc::Sender<Ask>,
     /// The page the reader is on.
     focus: Arc<AtomicUsize>,
@@ -153,13 +182,13 @@ impl Drop for Document {
 impl Document {
     /// Reads the file and starts its thread. Slow on big files: not for the thread of the window.
     pub fn open(path: &Path, password: Option<&str>, drawn: async_channel::Sender<Drawn>) -> Result<Self, OpenError> {
-        let (source, pages, outline) = match Comic::open(path).map_err(OpenError::Invalid)? {
+        let (source, pages, outline, form) = match Comic::open(path).map_err(OpenError::Invalid)? {
             Some(comic) => {
                 let comic = Arc::new(comic);
                 // The other pages are taken to be as big as the first, until they are measured.
                 let first = first_size(&comic).map_or((600.0, 900.0), points);
                 let pages = vec![first; comic.count()];
-                (Source::Comic(comic), pages, Vec::new())
+                (Source::Comic(comic), pages, Vec::new(), Ok(None))
             }
             None => {
                 let bytes = Arc::new(std::fs::read(path).map_err(|e| OpenError::Invalid(e.to_string()))?);
@@ -175,7 +204,9 @@ impl Document {
                 };
                 let sizes = Arc::new(pages.clone());
                 let outline = outline::flat(&info.outline, &info.pages);
-                (Source::Pdf { bytes, config, sizes }, pages, outline)
+                let form = Form::open(&bytes, password, &info, path);
+                let paper = Arc::new(Paper::new(bytes, form.as_ref().ok().and_then(Option::as_ref)));
+                (Source::Pdf { paper, config, sizes }, pages, outline, form)
             }
         };
         if pages.is_empty() {
@@ -241,11 +272,26 @@ impl Document {
         Ok(Self {
             pages,
             outline,
+            form,
             asks,
             focus,
             sizes,
             source,
         })
+    }
+
+    pub fn form(&self) -> Option<&Form> {
+        self.form.as_ref().ok()?.as_ref()
+    }
+
+    /// Writes in a field, and says which pages are to be drawn again.
+    pub fn fill(&mut self, spot: usize, value: &FieldValue) -> Result<Vec<usize>, Refusal> {
+        let (Ok(Some(form)), Source::Pdf { paper, .. }) = (&mut self.form, &self.source) else {
+            return Err(Refusal::Other);
+        };
+        let pages = form.set(spot, value)?;
+        paper.change(form);
+        Ok(pages)
     }
 
     /// Whether there may be text to find and select: never in a comic.
@@ -255,13 +301,13 @@ impl Document {
 
     /// Starts a second thread that reads the text of the pages, not to hold up the drawing.
     pub fn read_text(&self) -> Option<(mpsc::Sender<Want>, Texts)> {
-        let Source::Pdf { bytes, config, .. } = self.source.clone() else {
+        let Source::Pdf { paper, config, .. } = self.source.clone() else {
             return None;
         };
         let (wants, inbox) = mpsc::channel::<Want>();
         let (out, texts) = async_channel::unbounded();
         let count = self.pages.len();
-        std::thread::spawn(move || read(bytes, config, count, &inbox, &out));
+        std::thread::spawn(move || read(&paper, config, count, &inbox, &out));
         Some((wants, texts))
     }
 
@@ -282,7 +328,7 @@ impl Document {
                 }
                 waiting.extend(inbox.try_iter());
                 while waiting.len() > WAITING {
-                    if let Some((page, (_, tone))) = waiting.pop_front()
+                    if let Some((page, (_, tone, _))) = waiting.pop_front()
                         && out.send_blocking((page, tone, Thumb::Skipped)).is_err()
                     {
                         return;
@@ -364,7 +410,7 @@ fn measure(mut shelf: Shelf, count: usize, out: &async_channel::Sender<Vec<(usiz
 
 /// Pages wanted now come first; then, if all were wanted, the others in order.
 fn read(
-    bytes: Arc<Vec<u8>>,
+    paper: &Paper,
     config: RenderConfig,
     count: usize,
     inbox: &mpsc::Receiver<Want>,
@@ -407,7 +453,7 @@ fn read(
             Some(sent) if again || !*sent => *sent = true,
             _ => continue,
         }
-        let renderer = renderer.get_or_insert_with(|| PageRenderer::new(bytes.clone(), config.clone()));
+        let renderer = renderer.get_or_insert_with(|| PageRenderer::new(paper.latest().1, config.clone()));
         let answer = renderer.render(RenderRequest {
             page,
             kind: RequestKind::Text,
@@ -459,7 +505,7 @@ mod tests {
         let (tx, rx) = async_channel::unbounded();
         let doc = Document::open(&file("sample.pdf"), None, tx).expect("the sample opens");
         assert_eq!(doc.pages.len(), 3);
-        doc.ask(0, (400, Tone::Paper));
+        doc.ask(0, (400, Tone::Paper, 0));
         let drawn = rx.recv_blocking().expect("an answer");
         assert!(drawn.picture.is_some() && !drawn.failed);
     }
@@ -493,16 +539,35 @@ mod tests {
             all.extend(some);
         }
         assert_eq!(all, [(0, (15.0, 22.5)), (1, (30.0, 22.5)), (2, (15.0, 22.5))]);
-        doc.ask(1, (400, Tone::Night));
+        doc.ask(1, (400, Tone::Night, 0));
         let drawn = rx.recv_blocking().expect("an answer");
         assert!(drawn.picture.is_some() && drawn.size == Some((30.0, 22.5)));
+    }
+
+    #[test]
+    fn what_is_written_in_a_form_is_drawn() {
+        let (tx, rx) = async_channel::unbounded();
+        let mut doc = Document::open(&file("form.pdf"), None, tx).expect("the form opens");
+        let draw = |doc: &Document, edition| {
+            doc.ask(0, (600, Tone::Paper, edition));
+            let drawn = rx.recv_blocking().expect("an answer");
+            drawn
+                .picture
+                .expect("a picture")
+                .as_bytes(0)
+                .expect("one frame")
+                .to_vec()
+        };
+        let empty = draw(&doc, 0);
+        assert_eq!(doc.fill(0, &FieldValue::Text("Mario Rossi".into())), Ok(vec![0]));
+        assert!(draw(&doc, 1) != empty);
     }
 
     #[test]
     fn a_page_is_drawn_in_small() {
         let doc = Document::open(&file("sample.pdf"), None, async_channel::unbounded().0).expect("the sample opens");
         let (wants, thumbs) = doc.draw_thumbs();
-        wants.send((2, (120, Tone::Sepia))).expect("the thread is there");
+        wants.send((2, (120, Tone::Sepia, 0))).expect("the thread is there");
         assert!(matches!(thumbs.recv_blocking(), Ok((2, Tone::Sepia, Thumb::Drawn(_)))));
     }
 
