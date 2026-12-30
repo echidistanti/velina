@@ -13,6 +13,7 @@ use crate::look::{self, Caption, Pal, caption_button, pal, press, text, u};
 use crate::memory::{self, Place, Settings};
 use crate::spread::{Rows, Spread};
 use crate::tone::Tone;
+use crate::turn::Turn;
 use crate::zoom::{Zoom, page_size};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{TitleBar, h_flex, v_flex};
@@ -53,6 +54,8 @@ gpui_kit::actions!(
         FitPage,
         TwoPages,
         CoverAlone,
+        TurnRight,
+        TurnLeft,
         SidePanel,
         Back,
         Forward,
@@ -109,6 +112,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-3", TwoPages, here),
         KeyBinding::new("ctrl-4", CoverAlone, here),
         KeyBinding::new("ctrl-5", NextLight, here),
+        KeyBinding::new("ctrl-r", TurnRight, here),
+        KeyBinding::new("ctrl-shift-r", TurnLeft, here),
         KeyBinding::new("alt-left", Back, here),
         KeyBinding::new("alt-right", Forward, here),
         KeyBinding::new("f5", Present, here),
@@ -162,6 +167,8 @@ pub struct Velina {
     recents: Vec<PathBuf>,
     /// The light the pages were last drawn in.
     toned: Tone,
+    /// How turned the file at `path` is already, once a turned copy is saved there.
+    baked: Turn,
     notice: Option<SharedString>,
     /// Counts the notices, so that one does not take away the next.
     told: u64,
@@ -268,6 +275,7 @@ impl Velina {
             ahead: Vec::new(),
             recents: memory::recent(),
             toned: cx.global::<Settings>().tone,
+            baked: Turn::default(),
             notice: None,
             told: 0,
             entering: false,
@@ -313,6 +321,7 @@ impl Velina {
         self.side = self.restore.as_ref().and_then(|place| place.side);
         self.laid = (px(0.0), px(0.0), self.zoom);
         self.path = Some(path.clone());
+        self.baked = Turn::default();
         self.past.clear();
         self.ahead.clear();
         self.held = None;
@@ -370,6 +379,7 @@ impl Velina {
                 match opened {
                     Ok(mut doc) => {
                         app.measure(doc.sizes.take(), turn, cx);
+                        doc.set_turn(app.restore.as_ref().map(|place| place.turn).unwrap_or_default());
                         app.rows = Rows::new(&doc.pages, app.spread);
                         app.list.reset(app.rows.count());
                         // Written down in any case, as the last file read.
@@ -420,6 +430,13 @@ impl Velina {
         if drawn.failed {
             page.failed = Some(drawn.look);
         }
+        // Turned in the meantime: it would be shown out of shape.
+        if !matches!(&self.state, State::Open(doc) if doc.turn() == drawn.look.3) {
+            if let Some(size) = drawn.size {
+                self.sized(vec![(drawn.page, size)], cx);
+            }
+            return;
+        }
         self.filling.settled(drawn.page, drawn.look.2);
         if let Some(picture) = drawn.picture
             && let Some((_, old)) = page.picture.replace((drawn.look, picture))
@@ -461,6 +478,7 @@ impl Velina {
         };
         let mut changed = false;
         for (page, size) in sizes {
+            let size = doc.turn().size(size);
             if let Some(old) = doc.pages.get_mut(page)
                 && *old != size
             {
@@ -544,7 +562,7 @@ impl Velina {
         let &(w, _) = doc.pages.get(ix)?;
         let (width, height) = self.size(ix);
         let wanted = ((f32::from(width) * window.scale_factor()).round().max(1.0) as u32).min(WIDEST);
-        let wanted = (wanted, self.toned, self.filling.edition(ix));
+        let wanted = (wanted, self.toned, self.filling.edition(ix), doc.turn());
         let paper = self.toned.paper(!doc.has_text());
         self.reading.want(ix);
         let marks = self.marks(ix, f32::from(width) / w, cx);
@@ -718,6 +736,35 @@ impl Velina {
         cx.notify();
     }
 
+    /// Turns every page a quarter of a circle.
+    fn turn(&mut self, right: bool, window: &mut Window, cx: &mut Context<Self>) {
+        // What is being typed would be left standing on its side.
+        if !self.leave_field(window, cx) {
+            return;
+        }
+        let (here, baked) = (self.here(), self.baked);
+        let State::Open(doc) = &mut self.state else {
+            return;
+        };
+        let turn = doc.turn();
+        doc.set_turn(if right { turn.right() } else { turn.left() });
+        let told = turn == baked && doc.has_text();
+        self.rows = Rows::new(&doc.pages, self.spread);
+        self.list.reset(self.rows.count());
+        self.goto = Some(here);
+        self.laid.0 = px(0.0);
+        for (_, page) in self.pages.drain() {
+            if let Some((_, picture)) = page.picture {
+                cx.drop_image(picture, Some(window));
+            }
+        }
+        self.forget_small(window, cx);
+        if told {
+            self.tell(self.words.turn_told, cx);
+        }
+        cx.notify();
+    }
+
     fn set_zoom(&mut self, zoom: Zoom, cx: &mut Context<Self>) {
         self.zoom = zoom;
         cx.notify();
@@ -774,6 +821,10 @@ impl Velina {
             zoom: self.presenting.unwrap_or(self.zoom),
             spread: self.spread,
             side: self.side,
+            turn: match &self.state {
+                State::Open(doc) => doc.turn().without(self.baked),
+                _ => Turn::default(),
+            },
         })
     }
 
@@ -1172,6 +1223,8 @@ impl Render for Velina {
                     app.toggle_cover(cx);
                 }
             }))
+            .on_action(cx.listener(|app, _: &TurnRight, window, cx| app.turn(true, window, cx)))
+            .on_action(cx.listener(|app, _: &TurnLeft, window, cx| app.turn(false, window, cx)))
             .on_action(cx.listener(|app, _: &SidePanel, _, cx| {
                 if app.presenting.is_none() {
                     app.toggle_side(cx);

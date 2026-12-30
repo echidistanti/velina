@@ -21,6 +21,9 @@ elenchi. "Salva con nome" (Ctrl+Maiusc+S) scrive una copia, l'originale non vien
 totali e i formati più comuni funzionano, i calcoli scritti a mano dall'autore no. I moduli che solo Adobe Reader sa
 aprire (XFA dinamici) non si possono compilare. Quello che scrivi in un campo password non finisce nella copia.
 
+Ruota tutto il documento di un quarto di giro per volta (Ctrl+R a destra, Ctrl+Maiusc+R a sinistra) e se ne ricorda. "Salva
+con nome" scrive una copia ruotata; i fumetti ruotano solo a schermo.
+
 Da fare: link, ricarica automatica, "Apri con…".
 
 ## Tasti

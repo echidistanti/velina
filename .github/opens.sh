@@ -147,8 +147,17 @@ import -window root "$out/37-question.png"
 xdotool key Escape; sleep 1; kill -0 $pid; xdotool key ctrl+q; sleep 1; xdotool key shift+Tab; xdotool key Return; sleep 2
 if kill -0 $pid 2> /dev/null; then echo "still open"; fi
 
-# Comics: a big CBZ, that has to open at once, and a solid CBR made by the real RAR. Page 5 is a double one.
+# Turned to the right: the text found and selected is where it is seen, and the copy saved is turned too.
 kill $pid 2> /dev/null || true; wait $pid || true
+cp tests/data/sample.pdf "$forms/turned.pdf"
+"$app" "$forms/turned.pdf" >> "$out/log.txt" 2>&1 & pid=$!; sleep 10
+xdotool windowactivate --sync "$(xdotool search --onlyvisible --class velina | head -1)" || true
+xdotool key ctrl+r; sleep 1; xdotool key ctrl+f; xdotool type --delay 60 "line 7"; sleep 3
+import -window root "$out/38-turned.png"
+xdotool key Escape; xdotool key ctrl+shift+s; sleep 4; xdotool key ctrl+q; wait $pid || true
+rotated="$(python3 -c "import sys, pypdf; print([p.rotation for p in pypdf.PdfReader(sys.argv[1]).pages])" "$forms/turned rotated.pdf" || true)"; echo "$rotated"
+
+# Comics: a big CBZ, that has to open at once, and a solid CBR made by the real RAR. Page 5 is a double one.
 comic=$(mktemp -d); mkdir "$comic/pages"
 for n in $(seq 1 12); do
   size=1400x2100; if [ "$n" = 5 ]; then size=2800x2100; fi
@@ -181,4 +190,5 @@ echo "left behind: $(ls -d /tmp/velina-*/ 2> /dev/null | grep -v velina-home || 
 # Last, so that the pictures are all there to look at.
 grep -q "line 3" <<< "$copied"
 test "$closed" = "[2]"
+test "$rotated" = "[90, 90, 90]"
 grep -qx "name=Mario Rossi code=abcde date=31/12/2026 total=12.5 agree=/Yes colour=/green city=Torino notes=one two place=Napoli" <<< "$filled"

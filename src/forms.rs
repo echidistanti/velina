@@ -1,9 +1,11 @@
 //! The form of a PDF: its fields, what is written in them, and the filled copy. The file itself is never changed.
 
-use pdfcraft_cos::{CosError, Document as Cos, SaveOptions, pdf_date, write_incremental};
+use crate::turn::Turn;
+use pdfcraft_cos::{CosError, Document as Cos, Object, SaveOptions, pdf_date, write_incremental};
 use pdfcraft_forms::af::{Format, Validate};
 use pdfcraft_forms::{Field, FieldKind, FieldValue, FormError, flags};
 use pdfcraft_render::{DocInfo, Xfa, inspect};
+use std::fmt::Display;
 use std::io::Write;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
@@ -49,19 +51,11 @@ pub struct Form {
     fields: Vec<Field>,
     /// In the order of the Tab key.
     pub spots: Arc<Vec<Spot>>,
-    password: Option<Arc<str>>,
-    pages: usize,
-    original: PathBuf,
 }
 
 impl Form {
     /// The form of the file, if it has one with something to fill.
-    pub fn open(
-        bytes: &Arc<Vec<u8>>,
-        password: Option<&str>,
-        info: &DocInfo,
-        original: &Path,
-    ) -> Result<Option<Self>, Barred> {
+    pub fn open(bytes: &Arc<Vec<u8>>, password: Option<&str>, info: &DocInfo) -> Result<Option<Self>, Barred> {
         if info.xfa == Some(Xfa::Dynamic) {
             return Err(Barred::Dynamic);
         }
@@ -115,9 +109,6 @@ impl Form {
             cos,
             fields,
             spots: Arc::new(spots.into_iter().map(|(_, _, spot)| spot).collect()),
-            password: password.map(Arc::from),
-            pages: info.pages.len(),
-            original: original.to_owned(),
         }))
     }
 
@@ -192,41 +183,78 @@ impl Form {
         let all = pdfcraft_forms::undrawn_fields(&self.cos);
         all.into_iter().find(|(name, _)| *name == field.name).map(|(_, c)| c)
     }
+}
 
-    /// Writes the filled copy, and never over the file it comes from.
-    pub fn save(&self, to: &Path) -> Result<(), String> {
+/// Why a copy was not saved.
+#[derive(Debug)]
+pub enum Unsaved {
+    /// Who made the file does not allow its pages to be turned.
+    Forbidden,
+    Failed(String),
+}
+
+impl<E: Display> From<E> for Unsaved {
+    fn from(why: E) -> Self {
+        Self::Failed(why.to_string())
+    }
+}
+
+/// All it takes to write the document elsewhere, as it was filled and turned.
+pub struct Copy {
+    /// What was written in the form, if there is one.
+    pub form: Option<Form>,
+    pub paper: Arc<Paper>,
+    pub password: Option<Arc<str>>,
+    pub pages: usize,
+    pub original: PathBuf,
+    pub turn: Turn,
+}
+
+impl Copy {
+    /// Writes the copy, and never over the file it comes from.
+    pub fn save(&self, to: &Path) -> Result<(), Unsaved> {
         if same(to, &self.original) {
             return Err("this is the original".into());
         }
-        let bytes = catch_unwind(AssertUnwindSafe(|| self.bytes())).map_err(|_| "the form is damaged")??;
+        let bytes = catch_unwind(AssertUnwindSafe(|| self.bytes())).map_err(|_| "the file is damaged")??;
         let folder = to.parent().filter(|f| !f.as_os_str().is_empty());
         let mut builder = tempfile::Builder::new();
         // As readable as any other file one makes: a temporary one is for its owner alone.
         #[cfg(unix)]
         builder.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o666));
         // Whole or not at all: a copy cut short would be worse than none.
-        let mut file = builder
-            .tempfile_in(folder.unwrap_or(Path::new(".")))
-            .map_err(|e| e.to_string())?;
-        file.write_all(&bytes).map_err(|e| e.to_string())?;
-        file.as_file().sync_all().map_err(|e| e.to_string())?;
-        file.persist(to).map_err(|e| e.to_string())?;
+        let mut file = builder.tempfile_in(folder.unwrap_or(Path::new(".")))?;
+        file.write_all(&bytes)?;
+        file.as_file().sync_all()?;
+        file.persist(to)?;
         Ok(())
     }
 
-    /// The bytes of the filled copy, read again before anyone relies on them.
-    fn bytes(&self) -> Result<Arc<Vec<u8>>, String> {
-        let mut cos = self.cos.clone();
+    /// The bytes of the copy, read again before anyone relies on them.
+    fn bytes(&self) -> Result<Arc<Vec<u8>>, Unsaved> {
+        let mut cos = match &self.form {
+            Some(form) => form.cos.clone(),
+            None => Cos::open_with_password(self.paper.latest().1, self.password.as_deref())?,
+        };
+        if self.turn != Turn::default() {
+            if cos.permissions().is_some_and(|p| !p.modify() && !p.assemble()) {
+                return Err(Unsaved::Forbidden);
+            }
+            for page in pdfcraft_model::pages(&cos) {
+                let turned = page.rotation(&cos) + 90 * i64::from(self.turn.quarters());
+                cos.update_dict(page.obj, |d| d.set(b"Rotate".to_vec(), Object::Int(turned % 360)))?;
+            }
+        }
         // What is written in a password field stays out of the file, as the standard asks.
         if pdfcraft_forms::has_password_values(&cos) {
-            pdfcraft_forms::clear_password_values(&mut cos).map_err(|e| e.to_string())?;
+            pdfcraft_forms::clear_password_values(&mut cos)?;
         }
         let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
         let options = SaveOptions {
             mod_date: Some(pdf_date(now.as_secs() as i64)),
             ..Default::default()
         };
-        let bytes = Arc::new(write_incremental(&cos, &options).map_err(|e| e.to_string())?);
+        let bytes = Arc::new(write_incremental(&cos, &options)?);
         let again = inspect(bytes.clone(), self.password.as_deref()).map_err(|e| format!("{e:?}"))?;
         if again.pages.len() != self.pages {
             return Err("the copy lost some pages".into());
@@ -374,8 +402,20 @@ mod tests {
     fn read(path: &Path) -> Form {
         let bytes = Arc::new(std::fs::read(path).expect("it is there"));
         let info = inspect(bytes.clone(), None).expect("it is a PDF");
-        let form = Form::open(&bytes, None, &info, path).expect("it may be filled");
+        let form = Form::open(&bytes, None, &info).expect("it may be filled");
         form.expect("it has fields")
+    }
+
+    fn copy(form: &Form, turn: Turn) -> Copy {
+        let bytes = Arc::new(std::fs::read(file()).expect("it is there"));
+        Copy {
+            form: Some(form.clone()),
+            paper: Arc::new(Paper::new(bytes, None)),
+            password: None,
+            pages: 2,
+            original: file(),
+            turn,
+        }
     }
 
     fn spot(form: &Form, name: &str, widget: usize) -> usize {
@@ -411,7 +451,7 @@ mod tests {
 
         let home = tempfile::tempdir().expect("a folder");
         let to = home.path().join("copy.pdf");
-        form.save(&to).expect("it is saved");
+        copy(&form, Turn::default()).save(&to).expect("it is saved");
         let copy = read(&to);
         let value = |name: &str| {
             let f = copy.fields.iter().find(|f| f.name == name).expect("the field is there");
@@ -425,6 +465,25 @@ mod tests {
         assert_eq!(copy.text(spot(&copy, "notes", 0)), "one\ntwo");
         assert!(copy.at(agree).is_some_and(|(_, f)| f.widget_on(0)));
         assert_eq!(std::fs::read(file()).expect("it is there"), before);
+    }
+
+    #[test]
+    fn a_copy_is_saved_as_it_was_turned() {
+        let home = tempfile::tempdir().expect("a folder");
+        let turned = |copy: Copy, name: &str| {
+            let to = home.path().join(name);
+            copy.save(&to).expect("it is saved");
+            let info = inspect(Arc::new(std::fs::read(&to).expect("it is there")), None).expect("it is a PDF");
+            info.pages.iter().map(|p| p.rotation).collect::<Vec<_>>()
+        };
+        let mut form = read(&file());
+        write(&mut form, "name", "Mario Rossi").expect("some text");
+        assert_eq!(turned(copy(&form, Turn::default().left()), "form.pdf"), [270, 270]);
+        assert_eq!(read(&home.path().join("form.pdf")).text(0), "Mario Rossi");
+        // One without a form, or with nothing written in it, turns too.
+        let mut plain = copy(&form, Turn::default().right());
+        plain.form = None;
+        assert_eq!(turned(plain, "plain.pdf"), [90, 90]);
     }
 
     #[test]
@@ -453,7 +512,7 @@ mod tests {
 
     #[test]
     fn the_original_is_never_written_over() {
-        assert!(read(&file()).save(&file()).is_err());
+        assert!(copy(&read(&file()), Turn::default()).save(&file()).is_err());
     }
 
     #[test]
@@ -474,7 +533,7 @@ mod tests {
         let path = file().with_file_name("sample.pdf");
         let bytes = Arc::new(std::fs::read(&path).expect("it is there"));
         let info = inspect(bytes.clone(), None).expect("it is a PDF");
-        assert!(matches!(Form::open(&bytes, None, &info, &path), Ok(None)));
+        assert!(matches!(Form::open(&bytes, None, &info), Ok(None)));
     }
 
     #[test]

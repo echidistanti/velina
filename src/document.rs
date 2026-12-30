@@ -1,15 +1,16 @@
 //! An open file, a PDF or a comic: the sizes of its pages, and a thread of its own that draws them.
 
 use crate::comic::{Comic, Shelf, TALLEST};
-use crate::forms::{Barred, Form, Paper, Refusal};
+use crate::forms::{Barred, Copy, Form, Paper, Refusal};
 use crate::outline::{self, Entry};
 use crate::tone::Tone;
+use crate::turn::Turn;
 use gpui_kit::RenderImage;
 use image::{Frame, RgbaImage};
 use pdfcraft_forms::FieldValue;
 use pdfcraft_render::{OpenError, PageRenderer, PageText, RenderConfig, RenderRequest, RequestKind, inspect};
 use std::collections::VecDeque;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
@@ -26,8 +27,9 @@ pub fn near(width: u32) -> usize {
     if width > 2500 { 2 } else { 6 }
 }
 
-/// How a page is drawn: how many pixels wide, in what light, and after how many changes to what is written in it.
-pub type Look = (u32, Tone, u32);
+/// How a page is drawn: how many pixels wide, in what light, after how many changes to what is written in it, and how
+/// turned.
+pub type Look = (u32, Tone, u32, Turn);
 
 struct Ask {
     page: usize,
@@ -58,7 +60,7 @@ pub type Small = (usize, Look);
 /// More small pages than this are never in view at once.
 const WAITING: usize = 24;
 
-/// Sizes of pages found out after the file was opened.
+/// Sizes of pages found out after the file was opened, before turning them.
 pub type Sizes = async_channel::Receiver<Vec<(usize, Size)>>;
 
 /// How often to look whether a page has been unpacked.
@@ -70,7 +72,7 @@ pub struct Drawn {
     pub look: Look,
     pub picture: Option<Arc<RenderImage>>,
     pub failed: bool,
-    /// The size of the page, where only drawing it tells.
+    /// The size of the page before turning it, where only drawing it tells.
     pub size: Option<Size>,
 }
 
@@ -124,7 +126,12 @@ impl Painter {
     }
 
     /// The page so many pixels wide, or less, and its size if this is how it is found out.
-    fn draw(&mut self, page: usize, (width, tone, _): Look, preview: bool) -> Option<(Arc<RenderImage>, Option<Size>)> {
+    fn draw(
+        &mut self,
+        page: usize,
+        (width, tone, _, turn): Look,
+        preview: bool,
+    ) -> Option<(Arc<RenderImage>, Option<Size>)> {
         let comic = matches!(self, Self::Comic(_));
         let (mut picture, size) = match self {
             Self::Pdf {
@@ -138,16 +145,22 @@ impl Painter {
                 if now != *read {
                     (**renderer, *read) = (PageRenderer::new(bytes, config.clone()), now);
                 }
-                let &(w, h) = sizes.get(page)?;
+                let (w, h) = turn.size(*sizes.get(page)?);
                 let scale = (width as f32 / w).min(TALLEST / h);
                 (draw(renderer, page, scale, preview)?, None)
             }
             Self::Comic(shelf) => {
+                // As wide as it will be high, if it is to lie on its side.
+                let width = match shelf.size(page).filter(|_| turn.quarters() % 2 == 1) {
+                    Some((w, h)) => (width as f32 * w as f32 / h.max(1) as f32).ceil() as u32,
+                    None => width,
+                };
                 let (picture, size) = shelf.draw(page, width)?;
                 (picture, Some(points(size)))
             }
         };
         tone.light(&mut picture, comic);
+        let picture = turn.picture(picture);
         Some((Arc::new(RenderImage::new(vec![Frame::new(picture)])), size))
     }
 }
@@ -158,11 +171,13 @@ fn points((w, h): (u32, u32)) -> Size {
 }
 
 pub struct Document {
-    /// Width and height of each page, in points. In a comic, a guess until `sizes` says.
+    /// Width and height of each page as it is turned, in points. In a comic, a guess until `sizes` says.
     pub pages: Vec<Size>,
     pub outline: Vec<Entry>,
     /// The form, if there is one to fill, or why it cannot be.
     pub form: Result<Option<Form>, Barred>,
+    turn: Turn,
+    path: PathBuf,
     asks: mpsc::Sender<Ask>,
     /// The page the reader is on.
     focus: Arc<AtomicUsize>,
@@ -204,7 +219,7 @@ impl Document {
                 };
                 let sizes = Arc::new(pages.clone());
                 let outline = outline::flat(&info.outline, &info.pages);
-                let form = Form::open(&bytes, password, &info, path);
+                let form = Form::open(&bytes, password, &info);
                 let paper = Arc::new(Paper::new(bytes, form.as_ref().ok().and_then(Option::as_ref)));
                 (Source::Pdf { paper, config, sizes }, pages, outline, form)
             }
@@ -273,6 +288,8 @@ impl Document {
             pages,
             outline,
             form,
+            turn: Turn::default(),
+            path: path.to_owned(),
             asks,
             focus,
             sizes,
@@ -292,6 +309,44 @@ impl Document {
         let pages = form.set(spot, value)?;
         paper.change(form);
         Ok(pages)
+    }
+
+    /// The document as it is now, to be written elsewhere. A comic is not.
+    pub fn copy(&self) -> Option<Copy> {
+        let Source::Pdf { paper, config, .. } = &self.source else {
+            return None;
+        };
+        Some(Copy {
+            form: self.form().cloned(),
+            paper: paper.clone(),
+            password: config.password.clone(),
+            pages: self.pages.len(),
+            original: self.path.clone(),
+            turn: self.turn,
+        })
+    }
+
+    pub fn turn(&self) -> Turn {
+        self.turn
+    }
+
+    pub fn set_turn(&mut self, turn: Turn) {
+        let more = turn.without(self.turn);
+        for size in &mut self.pages {
+            *size = more.size(*size);
+        }
+        self.turn = turn;
+    }
+
+    /// Where a part of a page is seen, now that it is turned.
+    pub fn seen(&self, page: usize, rect: [f32; 4]) -> [f32; 4] {
+        let size = self.pages.get(page).copied().unwrap_or_default();
+        self.turn.rect(rect, self.turn.size(size))
+    }
+
+    /// The point of the page itself, as its text knows it, that is seen here.
+    pub fn unseen(&self, page: usize, at: (f32, f32)) -> (f32, f32) {
+        self.turn.back(at, self.pages.get(page).copied().unwrap_or_default())
     }
 
     /// Whether there may be text to find and select: never in a comic.
@@ -505,7 +560,7 @@ mod tests {
         let (tx, rx) = async_channel::unbounded();
         let doc = Document::open(&file("sample.pdf"), None, tx).expect("the sample opens");
         assert_eq!(doc.pages.len(), 3);
-        doc.ask(0, (400, Tone::Paper, 0));
+        doc.ask(0, (400, Tone::Paper, 0, Turn::default()));
         let drawn = rx.recv_blocking().expect("an answer");
         assert!(drawn.picture.is_some() && !drawn.failed);
     }
@@ -539,7 +594,7 @@ mod tests {
             all.extend(some);
         }
         assert_eq!(all, [(0, (15.0, 22.5)), (1, (30.0, 22.5)), (2, (15.0, 22.5))]);
-        doc.ask(1, (400, Tone::Night, 0));
+        doc.ask(1, (400, Tone::Night, 0, Turn::default()));
         let drawn = rx.recv_blocking().expect("an answer");
         assert!(drawn.picture.is_some() && drawn.size == Some((30.0, 22.5)));
     }
@@ -549,7 +604,7 @@ mod tests {
         let (tx, rx) = async_channel::unbounded();
         let mut doc = Document::open(&file("form.pdf"), None, tx).expect("the form opens");
         let draw = |doc: &Document, edition| {
-            doc.ask(0, (600, Tone::Paper, edition));
+            doc.ask(0, (600, Tone::Paper, edition, Turn::default()));
             let drawn = rx.recv_blocking().expect("an answer");
             drawn
                 .picture
@@ -564,10 +619,30 @@ mod tests {
     }
 
     #[test]
+    fn a_turned_page_is_as_wide_as_asked() {
+        let home = tempfile::tempdir().expect("a folder");
+        for path in [file("sample.pdf"), crate::comic::tests::cbz(home.path())] {
+            let (tx, rx) = async_channel::unbounded();
+            let mut doc = Document::open(&path, None, tx).expect("it opens");
+            let (w, h) = doc.pages[0];
+            doc.set_turn(Turn::default().right());
+            assert_eq!(doc.pages[0], (h, w));
+            // Smaller than the pages of the comic, which are never made bigger than they are.
+            doc.ask(0, (18, Tone::Paper, 0, doc.turn()));
+            let picture = rx.recv_blocking().expect("an answer").picture.expect("a picture");
+            let size = picture.size(0);
+            assert!((size.width.0 - 18).abs() <= 1, "{size:?}");
+            assert!(size.width.0 > size.height.0, "{size:?}");
+        }
+    }
+
+    #[test]
     fn a_page_is_drawn_in_small() {
         let doc = Document::open(&file("sample.pdf"), None, async_channel::unbounded().0).expect("the sample opens");
         let (wants, thumbs) = doc.draw_thumbs();
-        wants.send((2, (120, Tone::Sepia, 0))).expect("the thread is there");
+        wants
+            .send((2, (120, Tone::Sepia, 0, Turn::default())))
+            .expect("the thread is there");
         assert!(matches!(thumbs.recv_blocking(), Ok((2, Tone::Sepia, Thumb::Drawn(_)))));
     }
 

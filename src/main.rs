@@ -11,6 +11,7 @@ mod outline;
 mod selection;
 mod spread;
 mod tone;
+mod turn;
 mod zoom;
 
 use gpui_kit::component::Root;

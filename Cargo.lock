@@ -7624,6 +7624,7 @@ dependencies = [
  "image",
  "pdfcraft-cos",
  "pdfcraft-forms",
+ "pdfcraft-model",
  "pdfcraft-render",
  "rar-rs",
  "serde",

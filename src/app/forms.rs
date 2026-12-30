@@ -1,7 +1,7 @@
 //! Filling the form of a PDF on its pages, and saving the copy.
 
 use super::*;
-use crate::forms::{Barred, Refusal, Spot, beside, letters};
+use crate::forms::{Barred, Refusal, Spot, Unsaved, beside, letters};
 use crate::look::{control, icon};
 use gpui_kit::component::input::{Textarea, TextareaState};
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
@@ -166,7 +166,7 @@ impl Velina {
         let sheets = self.sheets(self.rows.of(spot.page))?;
         let (_, sheet) = sheets.into_iter().find(|(page, _)| *page == spot.page)?;
         let scale = f32::from(sheet.size.width) / doc.pages.get(spot.page)?.0;
-        let [x0, y0, x1, y1] = spot.rect.map(|v| px(v * scale));
+        let [x0, y0, x1, y1] = doc.seen(spot.page, spot.rect).map(|v| px(v * scale));
         let from = sheet.origin + point(x0, y0);
         Some(Bounds::new(from, gpui_kit::size(x1 - x0, y1 - y0)))
     }
@@ -409,7 +409,11 @@ impl Velina {
         let State::Open(doc) = &self.state else {
             return;
         };
-        let Some((page, rect)) = doc.form().and_then(|form| form.at(ix)).map(|(s, _)| (s.page, s.rect)) else {
+        let Some((page, rect)) = doc
+            .form()
+            .and_then(|form| form.at(ix))
+            .map(|(s, _)| (s.page, doc.seen(s.page, s.rect)))
+        else {
             return;
         };
         let view = self.list.viewport_bounds();
@@ -599,7 +603,7 @@ impl Velina {
             let Some((spot, field)) = form.at(ix).filter(|(s, _)| s.page == page) else {
                 break;
             };
-            let [x0, y0, x1, y1] = spot.rect.map(|v| px(v * scale));
+            let [x0, y0, x1, y1] = doc.seen(page, spot.rect).map(|v| px(v * scale));
             let at = |el: Div| el.absolute().left(x0).top(y0).w(x1 - x0).h(y1 - y0);
             let size = size_of(field, spot, scale);
             let here = f.at == Some(ix);
@@ -706,10 +710,15 @@ impl Velina {
         out
     }
 
-    /// Asks where to save the filled copy, and saves it there.
+    /// Whether there is a copy to save: of a comic there is none.
+    pub(super) fn may_save(&self) -> bool {
+        matches!(&self.state, State::Open(doc) if doc.has_text())
+    }
+
+    /// Asks where to save the copy, filled and turned as it is, and saves it there.
     pub(super) fn save_as(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.filling.asking = false;
-        if !self.has_form() || self.filling.saving {
+        if !self.may_save() || self.filling.saving {
             return;
         }
         let Some(path) = self.path.clone() else {
@@ -719,7 +728,16 @@ impl Velina {
             self.filling.closing = false;
             return;
         }
-        let beside = beside(&path, self.words.form_filled);
+        let w = self.words;
+        let turned = matches!(&self.state, State::Open(doc) if doc.turn() != self.baked);
+        let beside = beside(
+            &path,
+            match (self.filling.edits != self.filling.saved, turned) {
+                (true, _) => w.form_filled,
+                (false, true) => w.turned,
+                _ => w.copy,
+            },
+        );
         let folder = beside.parent().unwrap_or(Path::new("/")).to_owned();
         let name = beside.file_name().unwrap_or_default().to_string_lossy().into_owned();
         let picked = cx.prompt_for_new_path(&folder, Some(&name));
@@ -741,18 +759,18 @@ impl Velina {
         let State::Open(doc) = &self.state else {
             return;
         };
-        let (Some(to), Some(form)) = (to, doc.form()) else {
+        let (Some(to), Some(copy)) = (to, doc.copy()) else {
             // Thought better of it.
             self.filling.closing = false;
             return;
         };
-        if form.is_original(&to) {
+        if copy.is_original(&to) {
             self.filling.closing = false;
             self.tell(self.words.form_original, cx);
             return;
         }
-        let (form, edits, path) = (form.clone(), self.filling.edits, to.clone());
-        let writing = cx.background_executor().spawn(async move { form.save(&path) });
+        let (edits, turn, path) = (self.filling.edits, copy.turn, to.clone());
+        let writing = cx.background_executor().spawn(async move { copy.save(&path) });
         self.filling.saving = true;
         cx.spawn_in(window, async move |this, cx| {
             let done = writing.await;
@@ -763,12 +781,17 @@ impl Velina {
                 match done {
                     Ok(()) => {
                         app.filling.saved = edits;
+                        app.baked = turn;
                         app.moved(to, window, cx);
                         if closing {
                             app.close(window, cx);
                         }
                     }
                     Err(why) => {
+                        let why = match why {
+                            Unsaved::Forbidden => app.words.turn_forbidden.into(),
+                            Unsaved::Failed(why) => why,
+                        };
                         eprintln!("Velina: cannot save the copy: {why}");
                         app.tell(app.words.form_not_saved.replace('#', &why), cx);
                     }

@@ -17,6 +17,7 @@ image = { version = "0.25", default-features = false, features = ["bmp", "gif", 
 # The page renderer of PdfCraft, and what it fills and saves forms with (MIT OR Apache-2.0), pinned.
 pdfcraft-cos = { git = "https://github.com/storytold/pdfcraft", rev = "58b865115e42fe941dddc5390461ee21bd1e87f5" }
 pdfcraft-forms = { git = "https://github.com/storytold/pdfcraft", rev = "58b865115e42fe941dddc5390461ee21bd1e87f5" }
+pdfcraft-model = { git = "https://github.com/storytold/pdfcraft", rev = "58b865115e42fe941dddc5390461ee21bd1e87f5" }
 pdfcraft-render = { git = "https://github.com/storytold/pdfcraft", rev = "58b865115e42fe941dddc5390461ee21bd1e87f5" }
 rar-rs = "0.25.0"
 serde = { version = "1.0.229", features = ["derive"] }

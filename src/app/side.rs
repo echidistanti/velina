@@ -5,6 +5,7 @@ use crate::document::{self, Document, Thumb};
 use crate::look::{self, Pal, icon, press, text, u};
 use crate::memory::Settings;
 use crate::outline;
+use crate::turn::Turn;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -231,7 +232,10 @@ impl Velina {
         ) {
             let width = w * (BOX.0 / w).min(BOX.1 / h) * window.scale_factor();
             // With the thread gone the pages stay as they are, and can still be pressed.
-            let _ = wants.send((ix, (width.ceil() as u32, self.toned, self.filling.edition(ix))));
+            let _ = wants.send((
+                ix,
+                (width.ceil() as u32, self.toned, self.filling.edition(ix), doc.turn()),
+            ));
         }
     }
 
@@ -315,7 +319,17 @@ impl Velina {
         let shown = outline::shown(&doc.outline, &self.column.open);
         // Under a closed entry, that one stands for it.
         let current = place
-            .and_then(|at| outline::current(&doc.outline, at.page, at.into + 0.02))
+            .and_then(|at| {
+                outline::current(
+                    &doc.outline,
+                    at.page,
+                    if doc.turn() == Turn::default() {
+                        at.into + 0.02
+                    } else {
+                        1.0
+                    },
+                )
+            })
             .and_then(|ix| shown.iter().copied().take_while(|&s| s <= ix).last());
         if self.column.entry_seen != current {
             self.column.entry_seen = current;
@@ -377,7 +391,9 @@ impl Velina {
         } else {
             div().size(u(20.0)).flex_shrink_0().into_any_element()
         };
-        let to = entry.to;
+        // How far down a page something was says nothing once the page is turned.
+        let straight = doc.turn() == Turn::default();
+        let to = entry.to.map(|(page, down)| (page, if straight { down } else { 0.0 }));
         // Past some levels a title would have no room left.
         let indent = entry.depth.min(6) as f32 * 14.0;
         Some(

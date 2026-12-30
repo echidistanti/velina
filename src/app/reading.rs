@@ -222,6 +222,10 @@ impl Velina {
         let Some(&rect) = text.line_rects(found.clone()).first() else {
             return;
         };
+        let State::Open(doc) = &self.state else {
+            return;
+        };
+        let rect = doc.seen(page, rect);
         self.bring(page, rect);
     }
 
@@ -299,11 +303,12 @@ impl Velina {
 
     /// The highlights of a page, over its picture.
     pub(super) fn marks(&self, page: usize, scale: f32, cx: &Context<Self>) -> Vec<AnyElement> {
-        let Some(letters) = self.reading.text(page) else {
+        let (Some(letters), State::Open(doc)) = (self.reading.text(page), &self.state) else {
             return Vec::new();
         };
         let p = look::pal(cx);
-        let mark = |[x0, y0, x1, y1]: [f32; 4], color: Hsla, outlined: bool| {
+        let mark = |rect: [f32; 4], color: Hsla, outlined: bool| {
+            let [x0, y0, x1, y1] = doc.seen(page, rect);
             div()
                 .absolute()
                 .left(px(x0 * scale))
@@ -391,6 +396,7 @@ impl Velina {
         let scale = f32::from(bounds.size.width) / doc.pages.get(page)?.0;
         let x = f32::from(at.x - bounds.left()) / scale;
         let y = f32::from(at.y - bounds.top()) / scale;
+        let (x, y) = doc.unseen(page, (x, y));
         Some((page, self.reading.texts.get(&page)?.nearest(x, y)?))
     }
 

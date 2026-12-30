@@ -50,7 +50,7 @@ impl Velina {
     pub(super) fn more(&self, p: Pal, cx: &mut Context<Self>) -> AnyElement {
         let w = self.words;
         let open = matches!(self.state, State::Open(_));
-        let form = self.has_form();
+        let savable = self.may_save();
         let text_too = matches!(&self.state, State::Open(doc) if doc.has_text());
         let (zoom, spread, side) = (self.zoom, self.spread, self.side.is_some());
         let (past, ahead) = (!self.past.is_empty(), !self.ahead.is_empty());
@@ -72,7 +72,7 @@ impl Velina {
                     let (files, app) = (files.clone(), app.clone());
                     menu = menu.submenu(w.recents, window, cx, move |menu, _, _| recent(menu, &files, &app));
                 }
-                if form {
+                if savable {
                     menu = menu.menu(bare(w.form_save), Box::new(SaveAs));
                 }
                 if open {
@@ -95,6 +95,8 @@ impl Velina {
                             Box::new(CoverAlone),
                             spread == Spread::One,
                         )
+                        .menu(bare(w.turn_left), Box::new(TurnLeft))
+                        .menu(bare(w.turn_right), Box::new(TurnRight))
                         .menu_with_check(bare(w.side), side, Box::new(SidePanel))
                         .separator()
                         .menu(bare(w.full_screen), Box::new(FullScreen))

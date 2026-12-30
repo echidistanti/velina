@@ -3,6 +3,7 @@
 use crate::app::Tab;
 use crate::spread::Spread;
 use crate::tone::Tone;
+use crate::turn::Turn;
 use crate::zoom::Zoom;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -100,6 +101,8 @@ pub struct Place {
     /// The column on the left, if it was open.
     #[serde(default)]
     pub side: Option<Tab>,
+    #[serde(default)]
+    pub turn: Turn,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -182,6 +185,7 @@ mod tests {
             zoom: Zoom::Percent(1.25),
             spread: Spread::Cover,
             side: Some(Tab::Index),
+            turn: Turn::default().left(),
         };
         keep_in(home.path(), file, place.clone()).expect("written");
         assert_eq!(recall_in(home.path(), file), Some(place));
@@ -198,6 +202,7 @@ mod tests {
             zoom: Zoom::Width,
             spread: Spread::One,
             side: None,
+            turn: Turn::default(),
         };
         keep_in(home.path(), &there, place.clone()).expect("kept");
         keep_in(home.path(), Path::new("/nowhere/gone.pdf"), place).expect("kept");
@@ -219,6 +224,7 @@ mod tests {
                         zoom: Zoom::Width,
                         spread: Spread::One,
                         side: None,
+                        turn: Turn::default(),
                     };
                     keep_in(home, Path::new(&format!("/nowhere/{n}.pdf")), place).expect("kept");
                 });

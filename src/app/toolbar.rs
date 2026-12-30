@@ -132,6 +132,23 @@ impl Velina {
                     ))
                 })
         })
+        .when(wide >= px(980.0), |row| {
+            row.child(line())
+                .child(
+                    self.tool("turn-left", "turn-left", w.turn_left, None, p, cx, |app, window, cx| {
+                        app.turn(false, window, cx)
+                    }),
+                )
+                .child(self.tool(
+                    "turn-right",
+                    "turn-right",
+                    w.turn_right,
+                    None,
+                    p,
+                    cx,
+                    |app, window, cx| app.turn(true, window, cx),
+                ))
+        })
         .child(div().flex_1().min_w(u(8.0)))
         .when(!self.past.is_empty(), |row| {
             row.child(self.tool("back", "back", w.back, None, p, cx, |app, _, cx| app.go_back(true, cx)))
