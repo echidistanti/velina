@@ -67,7 +67,10 @@ impl Velina {
             .child(icon("more", 18.0, p.text))
             .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, window, cx| {
                 let now = *cx.global::<Settings>();
-                let mut menu = menu.action_context(focus.clone()).menu(bare(w.open), Box::new(Open));
+                // As tall as the window has room for under the toolbar.
+                let room = window.viewport_size().height - px(look::SHADOW) - window.rem_size() * 5.5;
+                let menu = menu.action_context(focus.clone()).scrollable(true).max_h(room);
+                let mut menu = menu.menu(bare(w.open), Box::new(Open));
                 if !files.is_empty() {
                     let (files, app) = (files.clone(), app.clone());
                     menu = menu.submenu(w.recents, window, cx, move |menu, _, _| recent(menu, &files, &app));
@@ -82,22 +85,29 @@ impl Velina {
                         .menu_with_enable(bare(w.forward), Box::new(Forward), ahead)
                         .menu_with_enable(bare(w.find), Box::new(Find), text_too)
                         .separator()
-                        .menu(bare(w.zoom_in), Box::new(ZoomIn))
-                        .menu(bare(w.zoom_out), Box::new(ZoomOut))
-                        .menu_with_check(bare(w.fit_width), zoom == Zoom::Width, Box::new(FitWidth))
-                        .menu_with_check(bare(w.fit_page), zoom == Zoom::Page, Box::new(FitPage))
-                        .menu_with_check(bare(w.actual_size), zoom == Zoom::Percent(1.0), Box::new(ActualSize))
-                        .separator()
-                        .menu_with_check(bare(w.two_pages), spread != Spread::One, Box::new(TwoPages))
-                        .menu_with_check_and_disabled(
-                            bare(w.cover),
-                            spread == Spread::Cover,
-                            Box::new(CoverAlone),
-                            spread == Spread::One,
-                        )
+                        // A menu with a mark opens on that, and not from the top, where it does not fit in the window:
+                        // the ones with marks are all in menus of their own.
+                        .submenu(w.zoom, window, cx, move |menu, _, _| {
+                            menu.menu(bare(w.zoom_in), Box::new(ZoomIn))
+                                .menu(bare(w.zoom_out), Box::new(ZoomOut))
+                                .separator()
+                                .menu_with_check(bare(w.fit_width), zoom == Zoom::Width, Box::new(FitWidth))
+                                .menu_with_check(bare(w.fit_page), zoom == Zoom::Page, Box::new(FitPage))
+                                .menu_with_check(bare(w.actual_size), zoom == Zoom::Percent(1.0), Box::new(ActualSize))
+                        })
+                        .submenu(w.view, window, cx, move |menu, _, _| {
+                            menu.menu_with_check(bare(w.two_pages), spread != Spread::One, Box::new(TwoPages))
+                                .menu_with_check_and_disabled(
+                                    bare(w.cover),
+                                    spread == Spread::Cover,
+                                    Box::new(CoverAlone),
+                                    spread == Spread::One,
+                                )
+                                .separator()
+                                .menu_with_check(bare(w.side), side, Box::new(SidePanel))
+                        })
                         .menu(bare(w.turn_left), Box::new(TurnLeft))
                         .menu(bare(w.turn_right), Box::new(TurnRight))
-                        .menu_with_check(bare(w.side), side, Box::new(SidePanel))
                         .separator()
                         .menu(bare(w.full_screen), Box::new(FullScreen))
                         .menu(bare(w.present), Box::new(Present));
