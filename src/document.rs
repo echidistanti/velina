@@ -11,6 +11,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
+/// Width and height, in points.
+pub type Size = (f32, f32);
+
 /// A picture is never asked wider than this: beyond, it is stretched.
 pub const WIDEST: u32 = 4000;
 
@@ -48,7 +51,7 @@ pub type Thumbs = async_channel::Receiver<(usize, Thumb)>;
 const WAITING: usize = 24;
 
 /// Sizes of pages found out after the file was opened.
-pub type Sizes = async_channel::Receiver<Vec<(usize, (f32, f32))>>;
+pub type Sizes = async_channel::Receiver<Vec<(usize, Size)>>;
 
 /// How often to look whether a page has been unpacked.
 const PAUSE: Duration = Duration::from_millis(30);
@@ -60,7 +63,7 @@ pub struct Drawn {
     pub picture: Option<Arc<RenderImage>>,
     pub failed: bool,
     /// The size of the page, where only drawing it tells.
-    pub size: Option<(f32, f32)>,
+    pub size: Option<Size>,
 }
 
 /// Where the pages come from.
@@ -69,14 +72,14 @@ enum Source {
     Pdf {
         bytes: Arc<Vec<u8>>,
         config: RenderConfig,
-        sizes: Arc<Vec<(f32, f32)>>,
+        sizes: Arc<Vec<Size>>,
     },
     Comic(Arc<Comic>),
 }
 
 /// Draws the pages for one thread.
 enum Painter {
-    Pdf(Box<PageRenderer>, Arc<Vec<(f32, f32)>>),
+    Pdf(Box<PageRenderer>, Arc<Vec<Size>>),
     Comic(Box<Shelf>),
 }
 
@@ -98,7 +101,7 @@ impl Painter {
     }
 
     /// The page so many pixels wide, or less, and its size if this is how it is found out.
-    fn draw(&mut self, page: usize, width: u32, preview: bool) -> Option<(Arc<RenderImage>, Option<(f32, f32)>)> {
+    fn draw(&mut self, page: usize, width: u32, preview: bool) -> Option<(Arc<RenderImage>, Option<Size>)> {
         let (picture, size) = match self {
             Self::Pdf(renderer, sizes) => {
                 let &(w, h) = sizes.get(page)?;
@@ -115,13 +118,13 @@ impl Painter {
 }
 
 /// At the true size, a pixel of a scan is one of the screen.
-fn points((w, h): (u32, u32)) -> (f32, f32) {
+fn points((w, h): (u32, u32)) -> Size {
     (w as f32 * 0.75, h as f32 * 0.75)
 }
 
 pub struct Document {
     /// Width and height of each page, in points. In a comic, a guess until `sizes` says.
-    pub pages: Vec<(f32, f32)>,
+    pub pages: Vec<Size>,
     pub outline: Vec<Entry>,
     asks: mpsc::Sender<Ask>,
     /// The page the reader is on.
@@ -153,7 +156,7 @@ impl Document {
             None => {
                 let bytes = Arc::new(std::fs::read(path).map_err(|e| OpenError::Invalid(e.to_string()))?);
                 let info = inspect(bytes.clone(), password)?;
-                let pages: Vec<(f32, f32)> = info
+                let pages: Vec<Size> = info
                     .pages
                     .iter()
                     .map(|p| (p.width.max(1.0), p.height.max(1.0)))
@@ -324,7 +327,7 @@ fn first_size(comic: &Arc<Comic>) -> Option<(u32, u32)> {
 }
 
 /// Measures every page, telling the sizes in handfuls not to lay the pages out again for each.
-fn measure(mut shelf: Shelf, count: usize, out: &async_channel::Sender<Vec<(usize, (f32, f32))>>) {
+fn measure(mut shelf: Shelf, count: usize, out: &async_channel::Sender<Vec<(usize, Size)>>) {
     let mut found = Vec::new();
     let mut told = Instant::now();
     let tell = |found: &mut Vec<_>| found.is_empty() || out.send_blocking(std::mem::take(found)).is_ok();
