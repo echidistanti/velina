@@ -83,6 +83,9 @@ open_locked; unlock
 import -window root "$out/6-again.png"
 xdotool key ctrl+q
 # The menu, the light of the night with something found, going back, the scroll bar dragged half way, a narrow window.
+wait $pid || true
+"$app" "$PWD/tests/data/sample.pdf" >> "$out/log.txt" 2>&1 & pid=$!; sleep 10
+xdotool windowactivate --sync "$(xdotool search --onlyvisible --class velina | head -1)" || true
 xdotool key ctrl+5; xdotool key ctrl+5; sleep 1; xdotool key ctrl+f; xdotool type --delay 60 "line 7"; sleep 4
 import -window root "$out/25-night.png"
 xdotool key Escape; xdotool key ctrl+5; xdotool mousemove 898 78 click 1; sleep 3

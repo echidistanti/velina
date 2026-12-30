@@ -214,7 +214,7 @@ impl Velina {
         }
     }
 
-    /// Escape: leaves the presentation, or the search, or lets the selection go.
+    /// Escape: leaves the presentation, or the search, or full screen, or lets the selection go.
     pub(super) fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.presenting.is_some() {
             self.cycle_screen(window, cx);
@@ -227,6 +227,10 @@ impl Velina {
             self.reading.matches.clear();
             self.reading.current = None;
             self.focus.focus(window, cx);
+        } else if window.is_fullscreen() {
+            // As the notice there says.
+            window.toggle_fullscreen();
+            self.notice = None;
         } else {
             self.reading.selection = None;
         }
