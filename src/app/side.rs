@@ -12,6 +12,7 @@ use gpui_kit::{
     UniformListScrollHandle, Window, div, img, uniform_list,
 };
 use serde::{Deserialize, Serialize};
+use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::sync::{Arc, mpsc};
@@ -248,8 +249,8 @@ impl Velina {
         let &(w, h) = doc.pages.get(ix)?;
         let paper = cx.global::<Settings>().tone.paper(!doc.has_text());
         let fit = (BOX.0 / w).min(BOX.1 / h);
-        if !self.column.small.contains_key(&ix) {
-            self.column.small.insert(ix, Small::Asked);
+        if let Entry::Vacant(none) = self.column.small.entry(ix) {
+            none.insert(Small::Asked);
             self.ask_small(ix, window);
         }
         let picture = match self.column.small.get(&ix) {

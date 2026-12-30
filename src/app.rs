@@ -134,7 +134,7 @@ enum State {
     Empty,
     Loading,
     Locked { path: PathBuf, wrong: bool },
-    Open(Document),
+    Open(Box<Document>),
     Trouble(SharedString),
 }
 
@@ -379,7 +379,7 @@ impl Velina {
                         app.read_text(&doc, turn, cx);
                         app.new_side(&doc, turn, window, cx);
                         app.tell_form(&doc, cx);
-                        app.state = State::Open(doc);
+                        app.state = State::Open(Box::new(doc));
                     }
                     Err(e @ (OpenError::NeedsPassword | OpenError::WrongPassword)) => {
                         app.state = State::Locked {
