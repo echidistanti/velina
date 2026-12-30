@@ -1,6 +1,7 @@
 //! The window: one bar at the top and the pages under it, one after the other.
 
 mod reading;
+mod toolbar;
 
 use crate::document::{Document, Drawn, WIDEST, near};
 use crate::i18n::{Words, words};
@@ -123,6 +124,11 @@ pub struct Velina {
     saving: bool,
     password: Entity<InputState>,
     reading: reading::Reading,
+    page_field: Entity<InputState>,
+    /// While only the page is shown, full screen: the zoom to go back to.
+    presenting: Option<Zoom>,
+    /// A page to bring to the top once it is laid out.
+    goto: Option<usize>,
     _watching: Vec<Subscription>,
     /// Counts the files opened here, so that late answers about an old one are dropped.
     turn: u64,
@@ -147,6 +153,20 @@ impl Velina {
             }),
         ];
         watching.push(reading.watch(window, cx));
+        let page_field = cx.new(|cx| InputState::new(window, cx));
+        watching.push(
+            cx.subscribe_in(&page_field, window, |app, field, e: &InputEvent, window, cx| {
+                if matches!(e, InputEvent::PressEnter { .. }) {
+                    let typed = field.read(cx).value().trim().parse::<usize>();
+                    if let (Ok(page @ 1..), State::Open(doc)) = (typed, &app.state) {
+                        let last = doc.pages.len().saturating_sub(1);
+                        app.jump((page - 1).min(last), cx);
+                    }
+                    app.focus.focus(window, cx);
+                    cx.notify();
+                }
+            }),
+        );
         let weak = cx.entity().downgrade();
         window.on_window_should_close(cx, move |_, cx| {
             // Nothing to remember if the view is already gone.
@@ -171,6 +191,9 @@ impl Velina {
             saving: false,
             password,
             reading,
+            page_field,
+            presenting: None,
+            goto: None,
             _watching: watching,
             turn: 0,
         };
@@ -215,6 +238,7 @@ impl Velina {
         }
         self.state = State::Loading;
         self.reading.clear(window, cx);
+        self.goto = None;
         self.list.reset(0);
         let name: SharedString = path
             .file_name()
@@ -355,6 +379,17 @@ impl Velina {
             .when(page.failed == Some(wanted), |s| {
                 s.flex().items_center().justify_center().child(text("⚠", 32.0, p.warn))
             });
+        if self.presenting.is_some() {
+            // One page to a screen.
+            return div()
+                .w_full()
+                .h(self.laid.1)
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(sheet)
+                .into_any_element();
+        }
         let row = div().w_full().flex().overflow_hidden().pt(px(GAP));
         if spare > px(0.0) {
             let shift = px(MARGIN) - self.pan.min(spare);
@@ -367,10 +402,15 @@ impl Velina {
     /// The size on screen of a page that many points wide and high.
     fn size(&self, w: f32, h: f32) -> (Pixels, Pixels) {
         let (room_w, room_h, zoom) = self.laid;
+        let (margin, gap) = if self.presenting.is_some() {
+            (0.0, 0.0)
+        } else {
+            (MARGIN, GAP)
+        };
         let (width, height) = page_size(
             zoom,
             (w, h),
-            (f32::from(room_w) - 2.0 * MARGIN, f32::from(room_h) - 2.0 * GAP),
+            (f32::from(room_w) - 2.0 * margin, f32::from(room_h) - 2.0 * gap),
         );
         (px(width), px(height))
     }
@@ -387,7 +427,13 @@ impl Velina {
         let room_h = if known.height > px(0.0) {
             known.height
         } else {
-            window.viewport_size().height - px(look::SHADOW + 38.0)
+            window.viewport_size().height - px(look::SHADOW + 78.0)
+        };
+        // Full screen with the page alone, the room is the whole window.
+        let (room_w, room_h) = if self.presenting.is_some() {
+            (window.viewport_size().width, window.viewport_size().height)
+        } else {
+            (room_w, room_h)
         };
         let now = (room_w, room_h, self.zoom);
         if now == self.laid {
@@ -440,12 +486,17 @@ impl Velina {
     /// Ctrl and the wheel zoom; the wheel sideways, or with Shift, moves a wide page.
     fn wheeled(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
         let delta = event.delta.pixel_delta(px(20.0));
-        if event.modifiers.control {
+        if event.modifiers.control || self.presenting.is_some() {
+            // One notch of the wheel is one step of zoom, or one page.
             self.wheel += f32::from(delta.y);
-            if self.wheel.abs() >= 40.0 {
+            if self.wheel.abs() >= 20.0 {
                 let up = self.wheel > 0.0;
                 self.wheel = 0.0;
-                self.zoom_step(up, cx);
+                if self.presenting.is_none() {
+                    self.zoom_step(up, cx);
+                } else if !event.modifiers.control {
+                    self.turn_page(!up, cx);
+                }
             }
             cx.stop_propagation();
         } else if event.modifiers.shift && delta.x == px(0.0) {
@@ -463,10 +514,15 @@ impl Velina {
         let top = self.list.logical_scroll_top();
         let &(w, h) = doc.pages.get(top.item_ix)?;
         let tall = f32::from(self.size(w, h).1) + GAP;
+        // A presentation is a passing way of looking: its zoom is not remembered.
+        let into = match self.presenting {
+            Some(_) => 0.0,
+            None => (f32::from(top.offset_in_item) / tall).clamp(0.0, 1.0),
+        };
         Some(Place {
             page: top.item_ix,
-            into: (f32::from(top.offset_in_item) / tall).clamp(0.0, 1.0),
-            zoom: self.zoom,
+            into,
+            zoom: self.presenting.unwrap_or(self.zoom),
         })
     }
 
@@ -501,6 +557,12 @@ impl Velina {
                 });
             }
         }
+        if let Some(page) = self.goto.take() {
+            self.list.scroll_to(ListOffset {
+                item_ix: page,
+                offset_in_item: px(0.0),
+            });
+        }
         if !self.saving && self.place() != self.saved {
             self.saving = true;
             cx.spawn(async move |this, cx| {
@@ -527,6 +589,44 @@ impl Velina {
         });
     }
 
+    fn turn_page(&mut self, forward: bool, cx: &mut Context<Self>) {
+        let State::Open(doc) = &self.state else {
+            return;
+        };
+        let here = self.list.logical_scroll_top().item_ix;
+        let next = if forward {
+            (here + 1).min(doc.pages.len().saturating_sub(1))
+        } else {
+            here.saturating_sub(1)
+        };
+        self.jump(next, cx);
+    }
+
+    /// F11: full screen, then full screen with the page alone, then back to the window.
+    fn cycle_screen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.presenting.is_some() {
+            self.stop_presenting(window, cx);
+            window.toggle_fullscreen();
+        } else if window.is_fullscreen() && matches!(self.state, State::Open(_)) {
+            self.presenting = Some(self.zoom);
+            self.zoom = Zoom::Page;
+            self.goto = Some(self.list.logical_scroll_top().item_ix);
+            self.focus.focus(window, cx);
+        } else {
+            window.toggle_fullscreen();
+        }
+        cx.notify();
+    }
+
+    fn stop_presenting(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(zoom) = self.presenting.take() {
+            self.zoom = zoom;
+            self.goto = Some(self.list.logical_scroll_top().item_ix);
+            self.focus.focus(window, cx);
+            cx.notify();
+        }
+    }
+
     fn scroll(&mut self, by: Pixels, cx: &mut Context<Self>) {
         self.list.scroll_by(by);
         cx.notify();
@@ -551,48 +651,12 @@ impl Velina {
         } else {
             (Caption::Maximize, w.maximize)
         };
-        let app = cx.entity().downgrade();
-        let open = press(
-            look::control("open", Role::Button, w.open, true, p)
-                .size(u(28.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(u(6.0))
-                .hover(move |s| s.bg(p.hover))
-                .on_mouse_down(gpui_kit::MouseButton::Left, |_, window, cx| {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                })
-                .child(icon("open", 18.0, p.text)),
-            true,
-            Some(w.open.into()),
-            move |_, window, cx| {
-                // Nothing to do if the window is already gone.
-                let _ = app.update(cx, |app, cx| app.choose(window, cx));
-            },
+        let left = h_flex().min_w_0().px(u(4.0)).child(
+            text(self.name.clone().unwrap_or_else(|| "Velina".into()), 13.0, p.text)
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis(),
         );
-        let place = match &self.state {
-            State::Open(doc) => {
-                let here = self.list.logical_scroll_top().item_ix + 1;
-                Some(format!("{} / {}", here.min(doc.pages.len()), doc.pages.len()))
-            }
-            _ => None,
-        };
-        let left = h_flex()
-            .gap(u(8.0))
-            .min_w_0()
-            .child(open)
-            .child(
-                text(self.name.clone().unwrap_or_else(|| "Velina".into()), 13.0, p.text)
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_ellipsis(),
-            )
-            .children(place.map(|place| text(place, 13.0, p.muted).flex_shrink_0()));
-        let open_now = matches!(self.state, State::Open(_));
-        let find = open_now.then(|| self.find_button(p, cx));
-        let zoom = open_now.then(|| self.zoom_controls(p, cx));
         let buttons = h_flex()
             .h_full()
             .child(caption_button(
@@ -618,81 +682,16 @@ impl Velina {
             .border_color(p.title)
             .h(u(38.0))
             .child(
-                h_flex().size_full().justify_between().child(left).child(
-                    h_flex()
-                        .h_full()
-                        .gap(u(8.0))
-                        .flex_shrink_0()
-                        .children(find)
-                        .children(zoom)
-                        .when(ours, |s| s.child(buttons)),
-                ),
+                h_flex()
+                    .size_full()
+                    .justify_between()
+                    .child(left)
+                    .child(h_flex().h_full().flex_shrink_0().when(ours, |s| s.child(buttons))),
             )
     }
 }
 
 impl Velina {
-    fn zoom_controls(&self, p: Pal, cx: &mut Context<Self>) -> AnyElement {
-        let w = self.words;
-        let app = cx.entity().downgrade();
-        let button = |id: &'static str, name: &'static str, width: f32| {
-            look::control(id, Role::Button, name, true, p)
-                .h(u(28.0))
-                .min_w(u(width))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(u(6.0))
-                .hover(move |s| s.bg(p.hover))
-                // Without this the press would also start moving the window.
-                .on_mouse_down(gpui_kit::MouseButton::Left, |_, window, cx| {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                })
-        };
-        let label: SharedString = match self.zoom {
-            Zoom::Width => w.fit_width.into(),
-            Zoom::Page => w.fit_page.into(),
-            Zoom::Percent(scale) => format!("{:.0}%", scale * 100.0).into(),
-        };
-        let (out, fit, into) = (app.clone(), app.clone(), app);
-        h_flex()
-            .gap(u(2.0))
-            .child(press(
-                button("zoom-out", w.zoom_out, 28.0).child(icon("zoom-out", 18.0, p.text)),
-                true,
-                Some(w.zoom_out.into()),
-                move |_, _, cx| {
-                    // Nothing to do if the window is already gone.
-                    let _ = out.update(cx, |app, cx| app.zoom_step(false, cx));
-                },
-            ))
-            .child(press(
-                button("zoom-fit", w.zoom_hint, 76.0).child(text(label, 13.0, p.text)),
-                true,
-                Some(w.zoom_hint.into()),
-                move |_, _, cx| {
-                    let _ = fit.update(cx, |app, cx| {
-                        let next = if app.zoom == Zoom::Width {
-                            Zoom::Page
-                        } else {
-                            Zoom::Width
-                        };
-                        app.set_zoom(next, cx);
-                    });
-                },
-            ))
-            .child(press(
-                button("zoom-in", w.zoom_in, 28.0).child(icon("zoom-in", 18.0, p.text)),
-                true,
-                Some(w.zoom_in.into()),
-                move |_, _, cx| {
-                    let _ = into.update(cx, |app, cx| app.zoom_step(true, cx));
-                },
-            ))
-            .into_any_element()
-    }
-
     /// Asks for the password of a protected file.
     fn locked(&self, wrong: bool, p: Pal, cx: &mut Context<Self>) -> AnyElement {
         let w = self.words;
@@ -744,6 +743,11 @@ impl Render for Velina {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = pal(cx);
         let w = self.words;
+        // The window manager may have left full screen by itself.
+        if self.presenting.is_some() && !window.is_fullscreen() {
+            self.stop_presenting(window, cx);
+        }
+        let presenting = self.presenting.is_some();
         self.lay_out(window);
         self.reading.new_frame();
         self.follow(cx);
@@ -758,14 +762,7 @@ impl Render for Velina {
                 })
                 .size_full();
                 let ears = self.ears(cx);
-                let panel = self.reading.open.then(|| self.find_panel(p, cx));
-                div()
-                    .relative()
-                    .size_full()
-                    .child(pages)
-                    .child(ears)
-                    .children(panel)
-                    .into_any_element()
+                div().relative().size_full().child(pages).child(ears).into_any_element()
             }
             State::Locked { wrong, .. } => self.locked(*wrong, p, cx),
             other => {
@@ -784,7 +781,10 @@ impl Render for Velina {
                     .into_any_element()
             }
         };
-        let bar = self.bar(window, cx);
+        let bars = (!presenting).then(|| {
+            let title = self.bar(window, cx).into_any_element();
+            [title, self.toolbar(window, cx)]
+        });
         let height = look::line_height(cx);
         let root = div()
             .id("window")
@@ -794,22 +794,42 @@ impl Render for Velina {
             .flex()
             .flex_col()
             .overflow_hidden()
-            .bg(p.bg)
+            .bg(if presenting { gpui_kit::black() } else { p.bg })
             .text_color(p.text)
             .line_height(height)
             .on_action(cx.listener(|app, _: &Open, window, cx| app.choose(window, cx)))
             .on_action(|_: &Quit, _, cx| cx.quit())
-            .on_action(|_: &FullScreen, window, _| window.toggle_fullscreen())
+            .on_action(cx.listener(|app, _: &FullScreen, window, cx| app.cycle_screen(window, cx)))
             .on_action(cx.listener(|app, _: &PageDown, _, cx| {
-                let by = app.list.viewport_bounds().size.height * 0.9;
-                app.scroll(by, cx);
+                if app.presenting.is_some() {
+                    app.turn_page(true, cx);
+                } else {
+                    let by = app.list.viewport_bounds().size.height * 0.9;
+                    app.scroll(by, cx);
+                }
             }))
             .on_action(cx.listener(|app, _: &PageUp, _, cx| {
-                let by = app.list.viewport_bounds().size.height * -0.9;
-                app.scroll(by, cx);
+                if app.presenting.is_some() {
+                    app.turn_page(false, cx);
+                } else {
+                    let by = app.list.viewport_bounds().size.height * -0.9;
+                    app.scroll(by, cx);
+                }
             }))
-            .on_action(cx.listener(|app, _: &LineDown, _, cx| app.scroll(px(48.0), cx)))
-            .on_action(cx.listener(|app, _: &LineUp, _, cx| app.scroll(px(-48.0), cx)))
+            .on_action(cx.listener(|app, _: &LineDown, _, cx| {
+                if app.presenting.is_some() {
+                    app.turn_page(true, cx);
+                } else {
+                    app.scroll(px(48.0), cx);
+                }
+            }))
+            .on_action(cx.listener(|app, _: &LineUp, _, cx| {
+                if app.presenting.is_some() {
+                    app.turn_page(false, cx);
+                } else {
+                    app.scroll(px(-48.0), cx);
+                }
+            }))
             .on_action(cx.listener(|app, _: &First, _, cx| app.jump(0, cx)))
             .on_action(cx.listener(|app, _: &Last, _, cx| {
                 if let State::Open(doc) = &app.state {
@@ -817,19 +837,51 @@ impl Render for Velina {
                     app.jump(last, cx);
                 }
             }))
-            .on_action(cx.listener(|app, _: &PanLeft, _, cx| app.pan_by(px(-48.0), cx)))
-            .on_action(cx.listener(|app, _: &PanRight, _, cx| app.pan_by(px(48.0), cx)))
-            .on_action(cx.listener(|app, _: &ZoomIn, _, cx| app.zoom_step(true, cx)))
-            .on_action(cx.listener(|app, _: &ZoomOut, _, cx| app.zoom_step(false, cx)))
-            .on_action(cx.listener(|app, _: &ActualSize, _, cx| app.set_zoom(Zoom::Percent(1.0), cx)))
-            .on_action(cx.listener(|app, _: &FitWidth, _, cx| app.set_zoom(Zoom::Width, cx)))
-            .on_action(cx.listener(|app, _: &FitPage, _, cx| app.set_zoom(Zoom::Page, cx)))
+            .on_action(cx.listener(|app, _: &PanLeft, _, cx| {
+                if app.presenting.is_some() {
+                    app.turn_page(false, cx);
+                } else {
+                    app.pan_by(px(-48.0), cx);
+                }
+            }))
+            .on_action(cx.listener(|app, _: &PanRight, _, cx| {
+                if app.presenting.is_some() {
+                    app.turn_page(true, cx);
+                } else {
+                    app.pan_by(px(48.0), cx);
+                }
+            }))
+            .on_action(cx.listener(|app, _: &ZoomIn, _, cx| {
+                if app.presenting.is_none() {
+                    app.zoom_step(true, cx);
+                }
+            }))
+            .on_action(cx.listener(|app, _: &ZoomOut, _, cx| {
+                if app.presenting.is_none() {
+                    app.zoom_step(false, cx);
+                }
+            }))
+            .on_action(cx.listener(|app, _: &ActualSize, _, cx| {
+                if app.presenting.is_none() {
+                    app.set_zoom(Zoom::Percent(1.0), cx);
+                }
+            }))
+            .on_action(cx.listener(|app, _: &FitWidth, _, cx| {
+                if app.presenting.is_none() {
+                    app.set_zoom(Zoom::Width, cx);
+                }
+            }))
+            .on_action(cx.listener(|app, _: &FitPage, _, cx| {
+                if app.presenting.is_none() {
+                    app.set_zoom(Zoom::Page, cx);
+                }
+            }))
             .on_action(cx.listener(|app, _: &Find, window, cx| app.open_find(window, cx)))
             .on_action(cx.listener(|app, _: &FindNext, _, cx| app.step_match(true, cx)))
             .on_action(cx.listener(|app, _: &FindPrevious, _, cx| app.step_match(false, cx)))
             .on_action(cx.listener(|app, _: &CopyText, _, cx| app.copy(cx)))
             .on_action(cx.listener(|app, _: &Dismiss, window, cx| app.dismiss(window, cx)))
-            .child(bar)
+            .children(bars.into_iter().flatten())
             .child(div().flex_1().min_h_0().child(body))
             .child(look::drop_cover(w.drop, p));
         let app = cx.entity().downgrade();

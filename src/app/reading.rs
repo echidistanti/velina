@@ -3,15 +3,15 @@
 use super::{GAP, MARGIN, State, Velina};
 use crate::document::{Document, Want};
 use crate::i18n::words;
-use crate::look::{self, Pal, icon, press, text, u};
+use crate::look::{self, Pal, icon, text, u};
 use crate::selection::{At, Selection, number, step};
 use gpui_kit::component::h_flex;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, Bounds, ClipboardItem, Context, DispatchPhase, Entity, HitboxBehavior, Hsla, ListOffset, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Role, ScrollEvent, SharedString, Subscription, Window,
-    canvas, div, px,
+    AnyElement, Bounds, ClipboardItem, Context, DispatchPhase, Entity, Focusable, HitboxBehavior, Hsla, ListOffset,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollEvent, SharedString, Subscription,
+    Window, canvas, div, px,
 };
 use pdfcraft_render::PageText;
 use std::cell::RefCell;
@@ -31,8 +31,6 @@ pub struct Reading {
     asked: HashSet<usize>,
     texts: HashMap<usize, Arc<PageText>>,
     count: usize,
-    /// Whether the panel to find is shown.
-    pub open: bool,
     field: Entity<InputState>,
     query: String,
     matches: HashMap<usize, Vec<Range<usize>>>,
@@ -51,7 +49,6 @@ impl Reading {
             asked: HashSet::new(),
             texts: HashMap::new(),
             count: 0,
-            open: false,
             field: cx.new(|cx| InputState::new(window, cx).placeholder(words().find_hint)),
             query: String::new(),
             matches: HashMap::new(),
@@ -76,7 +73,6 @@ impl Reading {
         self.asked.clear();
         self.texts.clear();
         self.count = 0;
-        self.open = false;
         self.query.clear();
         self.matches.clear();
         self.current = None;
@@ -154,7 +150,7 @@ impl Velina {
         self.reading.texts.insert(page, text);
         self.reading.search_page(page);
         // The first match may only now have come.
-        if self.reading.open && self.reading.current.is_none() {
+        if !self.reading.query.is_empty() && self.reading.current.is_none() {
             let from = self.list.logical_scroll_top().item_ix;
             // Not before the pages from here on have been read: an earlier one would be jumped to.
             let read_up_to_it = (from..=page).all(|p| self.reading.texts.contains_key(&p));
@@ -166,22 +162,23 @@ impl Velina {
         cx.notify();
     }
 
+    /// Ctrl+F: to the field in the toolbar.
     pub(super) fn open_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !matches!(self.state, State::Open(_)) {
+        if !matches!(self.state, State::Open(_)) || self.presenting.is_some() {
             return;
         }
-        self.reading.open = true;
-        if let Some(wants) = &self.reading.wants {
-            // With the thread gone there is nothing to do.
-            let _ = wants.send(Want::All);
-        }
         self.reading.field.update(cx, |f, cx| f.focus(window, cx));
-        self.search(cx);
     }
 
     fn search(&mut self, cx: &mut Context<Self>) {
         let query = self.reading.field.read(cx).value().to_string();
         self.reading.query = query;
+        if !self.reading.query.is_empty()
+            && let Some(wants) = &self.reading.wants
+        {
+            // With the thread gone there is nothing to do.
+            let _ = wants.send(Want::All);
+        }
         self.reading.matches.clear();
         self.reading.current = None;
         for page in 0..self.reading.count {
@@ -194,9 +191,6 @@ impl Velina {
     }
 
     pub(super) fn step_match(&mut self, forward: bool, cx: &mut Context<Self>) {
-        if !self.reading.open {
-            return;
-        }
         let from = self.list.logical_scroll_top().item_ix;
         self.reading.current = step(&self.reading.counts(), self.reading.current, from, forward);
         self.show_match();
@@ -234,10 +228,16 @@ impl Velina {
         }
     }
 
-    /// Escape: closes the panel to find, or else lets the selection go.
+    /// Escape: leaves the presentation, or the search, or lets the selection go.
     pub(super) fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.reading.open {
-            self.reading.open = false;
+        if self.presenting.is_some() {
+            self.cycle_screen(window, cx);
+            return;
+        }
+        let finding = Focusable::focus_handle(self.reading.field.read(cx), cx).is_focused(window);
+        if finding || !self.reading.query.is_empty() {
+            self.reading.field.update(cx, |f, cx| f.set_value("", window, cx));
+            self.reading.query.clear();
             self.reading.matches.clear();
             self.reading.current = None;
             self.focus.focus(window, cx);
@@ -323,9 +323,15 @@ impl Velina {
     /// Hears the wheel and the mouse over the pages, before the list does.
     pub(super) fn ears(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let app = cx.entity().downgrade();
+        let laid = self.laid;
         canvas(
-            // Under the panel to find, the pages do not feel the mouse.
-            |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+            move |bounds: Bounds<Pixels>, window, _| {
+                // The room changed since the pages were measured: measure them again.
+                if bounds.size.width != laid.0 || bounds.size.height != laid.1 {
+                    window.request_animation_frame();
+                }
+                window.insert_hitbox(bounds, HitboxBehavior::Normal)
+            },
             move |bounds, hitbox, window, _| {
                 // In all of these, nothing to do if the window is already gone.
                 let wheel = app.clone();
@@ -403,94 +409,47 @@ impl Velina {
         }
     }
 
-    pub(super) fn find_button(&self, p: Pal, cx: &mut Context<Self>) -> AnyElement {
-        let name = self.words.find;
-        self.small_button("find", "find", name, p, cx, |app, window, cx| app.open_find(window, cx))
-    }
-
-    fn small_button(
-        &self,
-        id: &'static str,
-        image: &'static str,
-        name: &'static str,
-        p: Pal,
-        cx: &mut Context<Self>,
-        act: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
-    ) -> AnyElement {
-        let app = cx.entity().downgrade();
-        press(
-            look::control(id, Role::Button, name, true, p)
-                .size(u(28.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(u(6.0))
-                .hover(move |s| s.bg(p.hover))
-                // Without this a press in the bar would also start moving the window.
-                .on_mouse_down(MouseButton::Left, |_, window, cx| {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                })
-                .child(icon(image, 18.0, p.text)),
-            true,
-            Some(name.into()),
-            move |_, window, cx| {
-                // Nothing to do if the window is already gone.
-                let _ = app.update(cx, |app, cx| act(app, window, cx));
-            },
-        )
-        .into_any_element()
-    }
-
-    /// The panel to find, in the corner over the pages.
-    pub(super) fn find_panel(&self, p: Pal, cx: &mut Context<Self>) -> AnyElement {
+    /// The field to find, at the end of the toolbar, with what was found and the way through it.
+    pub(super) fn find_box(&self, arrows: bool, p: Pal, cx: &mut Context<Self>) -> AnyElement {
         let w = self.words;
         let r = &self.reading;
         let read_all = r.texts.len() >= r.count;
         let counts = r.counts();
         let total: usize = counts.iter().sum();
-        let status: SharedString = if read_all && r.texts.values().all(|t| t.is_empty()) {
-            w.no_text.into()
-        } else if r.query.is_empty() {
-            "".into()
+        let status: Option<SharedString> = if r.query.is_empty() {
+            None
+        } else if read_all && r.texts.values().all(|t| t.is_empty()) {
+            Some(w.no_text.into())
         } else if let Some(current) = r.current {
             // The dots say that there are pages still to read.
             let more = if read_all { "" } else { "…" };
-            format!("{} / {total}{more}", number(&counts, current)).into()
+            Some(format!("{} / {total}{more}", number(&counts, current)).into())
         } else if read_all {
-            w.no_match.into()
+            Some(w.no_match.into())
         } else {
-            "…".into()
+            Some("…".into())
         };
         let field = Input::new(&r.field)
-            .aria_label(w.find_hint)
+            .aria_label(w.find)
             .px(u(8.0))
             .py(px(0.0))
             .rounded(px(6.0))
             .bg(p.field)
             .text_size(u(13.0));
         h_flex()
-            .id("find-panel")
-            .occlude()
-            .absolute()
-            .top(u(8.0))
-            .right(u(16.0))
-            .gap(u(4.0))
-            .p(u(6.0))
-            .rounded(u(10.0))
-            .bg(p.title)
-            .shadow_lg()
-            .child(div().w(u(200.0)).child(Styled::h(field, u(30.0))))
-            .child(div().min_w(u(56.0)).px(u(4.0)).child(text(status, 12.0, p.muted)))
-            .child(self.small_button("previous", "up", w.previous, p, cx, |app, _, cx| {
-                app.step_match(false, cx)
-            }))
-            .child(self.small_button("next", "down", w.next, p, cx, |app, _, cx| app.step_match(true, cx)))
-            .child(
-                self.small_button("close-find", "close", w.dismiss_find, p, cx, |app, window, cx| {
-                    app.dismiss(window, cx)
-                }),
-            )
+            .min_w_0()
+            .gap(u(2.0))
+            .child(icon("find", 16.0, p.muted).flex_shrink_0().mr(u(4.0)))
+            .child(div().w(u(180.0)).min_w(u(80.0)).child(Styled::h(field, u(28.0))))
+            .children(status.map(|status| text(status, 12.0, p.muted).px(u(4.0)).flex_shrink_0()))
+            .when(arrows, |s| {
+                s.child(self.tool("previous", "up", w.previous, false, p, cx, |app, _, cx| {
+                    app.step_match(false, cx)
+                }))
+                .child(self.tool("next", "down", w.next, false, p, cx, |app, _, cx| {
+                    app.step_match(true, cx)
+                }))
+            })
             .into_any_element()
     }
 }

@@ -14,7 +14,7 @@ filtro serale, link, ricarica automatica.
 
 ## Tasti
 
-Ctrl+O apre, Pag↑/Pag↓ e Spazio sfogliano, Home/Fine vanno all'inizio e alla fine, F11 schermo intero, Ctrl+Q esce. Ctrl+più e Ctrl+meno (o Ctrl+rotella) ingrandiscono e
+Ctrl+O apre, Pag↑/Pag↓ e Spazio sfogliano, Home/Fine vanno all'inizio e alla fine, F11 schermo intero, un secondo F11 la sola pagina (per presentazioni; Esc esce), Ctrl+Q esce. Ctrl+più e Ctrl+meno (o Ctrl+rotella) ingrandiscono e
 rimpiccioliscono, Ctrl+0 torna al 100%, Ctrl+1 adatta alla larghezza, Ctrl+2 alla pagina intera.
 Ctrl+F cerca (Invio e Maiusc+Invio, o F3, per i risultati), Ctrl+C copia, doppio clic seleziona la
 parola e triplo la riga, Esc chiude la ricerca.

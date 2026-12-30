@@ -26,11 +26,23 @@ import -window root "$out/7-found.png"
 xdotool key Return; sleep 3
 import -window root "$out/8-next.png"
 xdotool key Escape; sleep 1; xdotool key Home; sleep 3
-xdotool mousemove 137 240 mousedown 1; sleep 0.5; xdotool mousemove 300 300; sleep 0.5; xdotool mousemove 480 364 mouseup 1; sleep 2
+xdotool mousemove 137 280 mousedown 1; sleep 0.5; xdotool mousemove 300 340; sleep 0.5; xdotool mousemove 480 404 mouseup 1; sleep 2
 import -window root "$out/9-selected.png"
 xdotool key ctrl+c; sleep 2
 copied="$(xclip -selection clipboard -o)"; echo "copied: $copied"
 grep -q "line 3" <<< "$copied"
+
+# Ctrl and the wheel, then F11 twice: the page alone, turned with the keys, and back with Esc.
+xdotool mousemove 470 500 keydown ctrl click 4 sleep 1 click 4 keyup ctrl; sleep 4
+import -window root "$out/10-wheel.png"
+xdotool key ctrl+1; sleep 2; xdotool key F11; sleep 4
+import -window root "$out/11-fullscreen.png"
+xdotool key F11; sleep 5
+import -window root "$out/12-page-alone.png"
+xdotool key Right; sleep 4
+import -window root "$out/13-next-page.png"
+xdotool key Escape; sleep 5
+import -window root "$out/14-back.png"
 
 # What a reader does: the password, the zoom, closing, coming back. The pictures are to look at.
 xdotool key ctrl+q; wait $pid || true; sleep 2
