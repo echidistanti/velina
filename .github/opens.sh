@@ -29,8 +29,7 @@ xdotool key Escape; sleep 1; xdotool key Home; sleep 3
 xdotool mousemove 137 280 mousedown 1; sleep 0.5; xdotool mousemove 300 340; sleep 0.5; xdotool mousemove 480 404 mouseup 1; sleep 2
 import -window root "$out/9-selected.png"
 xdotool key ctrl+c; sleep 2
-copied="$(xclip -selection clipboard -o)"; echo "copied: $copied"
-grep -q "line 3" <<< "$copied"
+copied="$(xclip -selection clipboard -o || true)"; echo "copied: $copied"
 
 # Ctrl and the wheel, then F11 twice: the page alone, turned with the keys, and back with Esc.
 xdotool mousemove 470 500 keydown ctrl click 4 sleep 1 click 4 keyup ctrl; sleep 4
@@ -70,3 +69,5 @@ grep -q '"page":2' "$VELINA_HOME/places.json"
 open_locked; unlock
 import -window root "$out/6-again.png"
 xdotool key ctrl+q
+# Last, so that the pictures are all there to look at.
+grep -q "line 3" <<< "$copied"

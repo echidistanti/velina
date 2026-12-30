@@ -365,6 +365,9 @@ impl Velina {
             },
         )
         .absolute()
+        // Without a place of its own it would be laid out under the pages, past the window's edge.
+        .top_0()
+        .left_0()
         .size_full()
     }
 
