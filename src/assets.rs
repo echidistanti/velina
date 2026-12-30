@@ -20,6 +20,8 @@ impl AssetSource for Assets {
             "velina/fit-page.svg" => Some(include_bytes!("../assets/icons/fit-page.svg")),
             "velina/side.svg" => Some(include_bytes!("../assets/icons/side.svg")),
             "velina/two-pages.svg" => Some(include_bytes!("../assets/icons/two-pages.svg")),
+            "velina/back.svg" => Some(include_bytes!("../assets/icons/back.svg")),
+            "velina/more.svg" => Some(include_bytes!("../assets/icons/more.svg")),
             "velina/cover.svg" => Some(include_bytes!("../assets/icons/cover.svg")),
             _ => None,
         };

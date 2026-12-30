@@ -2,6 +2,7 @@
 
 use crate::comic::{Comic, Shelf, TALLEST};
 use crate::outline::{self, Entry};
+use crate::tone::Tone;
 use gpui_kit::RenderImage;
 use image::{Frame, RgbaImage};
 use pdfcraft_render::{OpenError, PageRenderer, PageText, RenderConfig, RenderRequest, RequestKind, inspect};
@@ -23,10 +24,12 @@ pub fn near(width: u32) -> usize {
     if width > 2500 { 2 } else { 6 }
 }
 
-/// A page asked for, so many pixels wide.
+/// How a page is drawn: how many pixels wide, and in what light.
+pub type Look = (u32, Tone);
+
 struct Ask {
     page: usize,
-    width: u32,
+    look: Look,
 }
 
 /// Whose text to read: one page at once, or all of them when there is time.
@@ -45,7 +48,10 @@ pub enum Thumb {
     Skipped,
 }
 
-pub type Thumbs = async_channel::Receiver<(usize, Thumb)>;
+pub type Thumbs = async_channel::Receiver<(usize, Tone, Thumb)>;
+
+/// A page wanted in small.
+pub type Small = (usize, Look);
 
 /// More small pages than this are never in view at once.
 const WAITING: usize = 24;
@@ -59,7 +65,7 @@ const PAUSE: Duration = Duration::from_millis(30);
 /// What comes back: no picture if the page was scrolled away, or could not be drawn.
 pub struct Drawn {
     pub page: usize,
-    pub width: u32,
+    pub look: Look,
     pub picture: Option<Arc<RenderImage>>,
     pub failed: bool,
     /// The size of the page, where only drawing it tells.
@@ -101,8 +107,9 @@ impl Painter {
     }
 
     /// The page so many pixels wide, or less, and its size if this is how it is found out.
-    fn draw(&mut self, page: usize, width: u32, preview: bool) -> Option<(Arc<RenderImage>, Option<Size>)> {
-        let (picture, size) = match self {
+    fn draw(&mut self, page: usize, (width, tone): Look, preview: bool) -> Option<(Arc<RenderImage>, Option<Size>)> {
+        let comic = matches!(self, Self::Comic(_));
+        let (mut picture, size) = match self {
             Self::Pdf(renderer, sizes) => {
                 let &(w, h) = sizes.get(page)?;
                 let scale = (width as f32 / w).min(TALLEST / h);
@@ -113,6 +120,7 @@ impl Painter {
                 (picture, Some(points(size)))
             }
         };
+        tone.light(&mut picture, comic);
         Some((Arc::new(RenderImage::new(vec![Frame::new(picture)])), size))
     }
 }
@@ -199,16 +207,16 @@ impl Document {
                     }
                     continue;
                 };
-                let Ask { page, width } = queue.remove(at);
+                let Ask { page, look } = queue.remove(at);
                 let mut answer = Drawn {
                     page,
-                    width,
+                    look,
                     picture: None,
                     failed: false,
                     size: None,
                 };
-                if page.abs_diff(here) <= near(width) {
-                    match painter.draw(page, width, false) {
+                if page.abs_diff(here) <= near(look.0) {
+                    match painter.draw(page, look, false) {
                         Some((picture, size)) => (answer.picture, answer.size) = (Some(picture), size),
                         None => answer.failed = true,
                     }
@@ -257,14 +265,14 @@ impl Document {
         Some((wants, texts))
     }
 
-    /// Starts a thread for the pages in small, asked for with their width. It reads the file only when the first is.
-    pub fn draw_thumbs(&self) -> (mpsc::Sender<(usize, u32)>, Thumbs) {
-        let (wants, inbox) = mpsc::channel::<(usize, u32)>();
+    /// Starts a thread for the pages in small, asked for with their look. It reads the file only when the first is.
+    pub fn draw_thumbs(&self) -> (mpsc::Sender<Small>, Thumbs) {
+        let (wants, inbox) = mpsc::channel::<Small>();
         let (out, thumbs) = async_channel::unbounded();
         let source = self.source.clone();
         std::thread::spawn(move || {
             let mut painter = None;
-            let mut waiting: VecDeque<(usize, u32)> = VecDeque::new();
+            let mut waiting: VecDeque<Small> = VecDeque::new();
             loop {
                 if waiting.is_empty() {
                     match inbox.recv() {
@@ -274,8 +282,8 @@ impl Document {
                 }
                 waiting.extend(inbox.try_iter());
                 while waiting.len() > WAITING {
-                    if let Some((page, _)) = waiting.pop_front()
-                        && out.send_blocking((page, Thumb::Skipped)).is_err()
+                    if let Some((page, (_, tone))) = waiting.pop_front()
+                        && out.send_blocking((page, tone, Thumb::Skipped)).is_err()
                     {
                         return;
                     }
@@ -289,13 +297,13 @@ impl Document {
                     }
                     continue;
                 };
-                let Some((page, width)) = waiting.remove(at) else {
+                let Some((page, look)) = waiting.remove(at) else {
                     continue;
                 };
                 let thumb = painter
-                    .draw(page, width, true)
+                    .draw(page, look, true)
                     .map_or(Thumb::Failed, |(picture, _)| Thumb::Drawn(picture));
-                if out.send_blocking((page, thumb)).is_err() {
+                if out.send_blocking((page, look.1, thumb)).is_err() {
                     return;
                 }
             }
@@ -303,9 +311,9 @@ impl Document {
         (wants, thumbs)
     }
 
-    pub fn ask(&self, page: usize, width: u32) {
+    pub fn ask(&self, page: usize, look: Look) {
         // With the thread gone there is nobody to tell, and nothing to do.
-        let _ = self.asks.send(Ask { page, width });
+        let _ = self.asks.send(Ask { page, look });
     }
 
     pub fn look_at(&self, page: usize) {
@@ -450,7 +458,7 @@ mod tests {
         let (tx, rx) = async_channel::unbounded();
         let doc = Document::open(&file("sample.pdf"), None, tx).expect("the sample opens");
         assert_eq!(doc.pages.len(), 3);
-        doc.ask(0, 400);
+        doc.ask(0, (400, Tone::Paper));
         let drawn = rx.recv_blocking().expect("an answer");
         assert!(drawn.picture.is_some() && !drawn.failed);
     }
@@ -480,7 +488,7 @@ mod tests {
             all.extend(some);
         }
         assert_eq!(all, [(0, (15.0, 22.5)), (1, (30.0, 22.5)), (2, (15.0, 22.5))]);
-        doc.ask(1, 400);
+        doc.ask(1, (400, Tone::Night));
         let drawn = rx.recv_blocking().expect("an answer");
         assert!(drawn.picture.is_some() && drawn.size == Some((30.0, 22.5)));
     }
@@ -489,8 +497,8 @@ mod tests {
     fn a_page_is_drawn_in_small() {
         let doc = Document::open(&file("sample.pdf"), None, async_channel::unbounded().0).expect("the sample opens");
         let (wants, thumbs) = doc.draw_thumbs();
-        wants.send((2, 120)).expect("the thread is there");
-        assert!(matches!(thumbs.recv_blocking(), Ok((2, Thumb::Drawn(_)))));
+        wants.send((2, (120, Tone::Sepia))).expect("the thread is there");
+        assert!(matches!(thumbs.recv_blocking(), Ok((2, Tone::Sepia, Thumb::Drawn(_)))));
     }
 
     #[test]

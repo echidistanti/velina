@@ -82,6 +82,22 @@ grep -q '"page":2' "$VELINA_HOME/places.json"
 open_locked; unlock
 import -window root "$out/6-again.png"
 xdotool key ctrl+q
+# The menu, the light of the night with something found, going back, the scroll bar dragged half way, a narrow window.
+xdotool key ctrl+5; xdotool key ctrl+5; sleep 1; xdotool key ctrl+f; xdotool type --delay 60 "line 7"; sleep 4
+import -window root "$out/25-night.png"
+xdotool key Escape; xdotool key ctrl+5; xdotool mousemove 898 78 click 1; sleep 3
+import -window root "$out/26-menu.png"
+xdotool key Escape; sleep 1; xdotool mousemove 912 200 mousedown 1; sleep 0.5; xdotool mousemove 912 560; sleep 2
+import -window root "$out/27-scroll-bar.png"
+xdotool mouseup 1; sleep 1; xdotool key alt+Left; sleep 2
+import -window root "$out/28-went-back.png"
+xdotool key Tab; xdotool key Tab; xdotool key Tab; sleep 1; xdotool key F9; sleep 1
+xdotool windowsize "$(xdotool search --onlyvisible --class velina | head -1)" 560 800; sleep 3
+import -window root "$out/29-narrow.png"
+xdotool key F9; sleep 1; xdotool key ctrl+q; wait $pid || true; sleep 1
+"$app" >> "$out/log.txt" 2>&1 & pid=$!; sleep 8
+import -window root "$out/30-empty.png"
+
 # Comics: a big CBZ, that has to open at once, and a solid CBR made by the real RAR. Page 5 is a double one.
 xdotool key ctrl+q; wait $pid || true
 comic=$(mktemp -d); mkdir "$comic/pages"

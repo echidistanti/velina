@@ -2,11 +2,71 @@
 
 use crate::app::Tab;
 use crate::spread::Spread;
+use crate::tone::Tone;
 use crate::zoom::Zoom;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+/// What holds for every file.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub tone: Tone,
+    /// The size of the text of the window, in hundredths.
+    pub text: u32,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            tone: Tone::Paper,
+            text: 100,
+        }
+    }
+}
+
+impl gpui_kit::Global for Settings {}
+
+pub fn settings() -> Settings {
+    folder().map_or_else(Settings::default, |f| settings_in(&f))
+}
+
+pub fn keep_settings(settings: Settings) -> std::io::Result<()> {
+    match folder() {
+        Some(folder) => {
+            std::fs::create_dir_all(&folder)?;
+            write(&folder, "settings", &serde_json::to_vec(&settings)?)
+        }
+        None => Ok(()),
+    }
+}
+
+fn settings_in(folder: &Path) -> Settings {
+    let mut found: Settings = std::fs::read(folder.join("settings.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default();
+    // Whatever is written there, the window has to be usable.
+    found.text = found.text.clamp(80, 300);
+    found
+}
+
+/// The last files read that are still there, the latest first.
+pub fn recent() -> Vec<PathBuf> {
+    folder().map_or_else(Vec::new, |f| recent_in(&f))
+}
+
+fn recent_in(folder: &Path) -> Vec<PathBuf> {
+    let mut all: Vec<_> = read(folder).into_iter().map(|(path, e)| (e.seen, path)).collect();
+    all.sort_by(|a, b| b.cmp(a));
+    all.into_iter()
+        .map(|(_, path)| PathBuf::from(path))
+        .filter(|path| path.is_file())
+        .take(8)
+        .collect()
+}
 
 /// How many files are remembered.
 const MOST: usize = 200;
@@ -79,10 +139,14 @@ fn keep_in(folder: &Path, path: &Path, place: Place) -> std::io::Result<()> {
         };
         all.remove(&oldest);
     }
-    // Written aside and then moved over: a crash half way leaves the old file whole.
-    let aside = folder.join(format!("places.{}.tmp", std::process::id()));
-    std::fs::write(&aside, serde_json::to_vec(&all)?)?;
-    std::fs::rename(aside, folder.join("places.json"))
+    write(folder, "places", &serde_json::to_vec(&all)?)
+}
+
+/// Written aside and then moved over: a crash half way leaves the old file whole.
+fn write(folder: &Path, name: &str, bytes: &[u8]) -> std::io::Result<()> {
+    let aside = folder.join(format!("{name}.{}.tmp", std::process::id()));
+    std::fs::write(&aside, bytes)?;
+    std::fs::rename(aside, folder.join(format!("{name}.json")))
 }
 
 #[cfg(test)]
@@ -103,6 +167,33 @@ mod tests {
         };
         keep_in(home.path(), file, place.clone()).expect("written");
         assert_eq!(recall_in(home.path(), file), Some(place));
+    }
+
+    #[test]
+    fn only_files_still_there_are_recent() {
+        let home = tempfile::tempdir().expect("a folder");
+        let there = home.path().join("there.pdf");
+        std::fs::write(&there, b"x").expect("written");
+        let place = Place {
+            page: 0,
+            into: 0.0,
+            zoom: Zoom::Width,
+            spread: Spread::One,
+            side: None,
+        };
+        keep_in(home.path(), &there, place.clone()).expect("kept");
+        keep_in(home.path(), Path::new("/nowhere/gone.pdf"), place).expect("kept");
+        let found = recent_in(home.path());
+        assert_eq!(found.len(), 1);
+        assert!(found[0].ends_with("there.pdf"));
+    }
+
+    #[test]
+    fn strange_settings_are_put_right() {
+        let home = tempfile::tempdir().expect("a folder");
+        assert_eq!(settings_in(home.path()), Settings::default());
+        std::fs::write(home.path().join("settings.json"), br#"{"text":9000}"#).expect("written");
+        assert_eq!(settings_in(home.path()).text, 300);
     }
 
     #[test]

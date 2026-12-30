@@ -76,8 +76,9 @@ fn palette(dark: bool) -> Pal {
             text: c(0x1c1e20),
             muted: c(0x555b61),
             title: c(0xe0e2e4),
-            hover: c(0xdcdfe1),
-            pressed: c(0xcdd1d4),
+            // Dark enough to be seen on the title bar too.
+            hover: c(0xcfd4d7),
+            pressed: c(0xbec5c9),
             accent: c(0x0d625b),
             dim: c(0xd5efec),
             warn: c(0x855600),
@@ -308,9 +309,19 @@ pub fn caption_button(
         )
 }
 
-/// The outline that shows which control the keyboard has reached. A shadow, so it takes no room and moves nothing.
+/// The outline of what is picked out, on something with a ground of its own. A shadow, so it takes no room and moves nothing.
 pub fn ring(p: Pal) -> Vec<BoxShadow> {
     vec![BoxShadow::new(px(0.0), px(0.0), p.accent).spread_radius(px(2.0))]
+}
+
+/// The same inside the control, where there is nothing behind it: the other one is drawn whole, and would hide what the
+/// control shows.
+fn inner_ring(p: Pal) -> Vec<BoxShadow> {
+    vec![
+        BoxShadow::new(px(0.0), px(0.0), p.accent)
+            .spread_radius(px(2.0))
+            .inset(),
+    ]
 }
 
 /// What every hand-made control starts from: a name and a role for a screen reader, a stop of the Tab key, and the ring
@@ -324,7 +335,9 @@ pub fn control(
 ) -> Stateful<Div> {
     let el = div().id(id).role(role).aria_label(name);
     if enabled {
-        el.focusable().tab_stop(true).focus_visible(move |s| s.shadow(ring(p)))
+        el.focusable()
+            .tab_stop(true)
+            .focus_visible(move |s| s.shadow(inner_ring(p)))
     } else {
         el.opacity(0.45)
     }

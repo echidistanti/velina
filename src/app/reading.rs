@@ -9,9 +9,9 @@ use gpui_kit::component::h_flex;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, Bounds, ClipboardItem, Context, DispatchPhase, Entity, Focusable, Hsla, ListOffset, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollEvent, SharedString, Subscription, Window,
-    canvas, div, point, px,
+    AnyElement, Bounds, ClipboardItem, Context, DispatchPhase, Entity, Focusable, HitboxBehavior, Hsla, ListOffset,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollEvent, SharedString, Subscription,
+    Window, canvas, div, point, px,
 };
 use pdfcraft_render::PageText;
 use std::collections::{HashMap, HashSet};
@@ -151,6 +151,10 @@ impl Velina {
 
     fn search(&mut self, cx: &mut Context<Self>) {
         let query = self.reading.field.read(cx).value().to_string();
+        // The place to go back to is the one before the first letter.
+        if self.reading.query.is_empty() && !query.is_empty() {
+            self.leave();
+        }
         self.reading.query = query;
         if !self.reading.query.is_empty()
             && let Some(wants) = &self.reading.wants
@@ -251,7 +255,7 @@ impl Velina {
             return Vec::new();
         };
         let p = look::pal(cx);
-        let mark = |[x0, y0, x1, y1]: [f32; 4], color: Hsla| {
+        let mark = |[x0, y0, x1, y1]: [f32; 4], color: Hsla, outlined: bool| {
             div()
                 .absolute()
                 .left(px(x0 * scale))
@@ -259,12 +263,15 @@ impl Velina {
                 .w(px((x1 - x0) * scale))
                 .h(px((y1 - y0) * scale))
                 .bg(color)
+                // So that the one in hand is told from the others without its colour.
+                .when(outlined, |s| s.border_1().border_color(gpui_kit::rgb(0xd9480f)))
                 .into_any_element()
         };
         let mut marks = Vec::new();
         for (i, found) in self.reading.matches.get(&page).into_iter().flatten().enumerate() {
             // Over the white of the paper, whatever the theme.
-            let color = if self.reading.current == Some((page, i)) {
+            let current = self.reading.current == Some((page, i));
+            let color = if current {
                 gpui_kit::rgba(0xff8c0080)
             } else {
                 gpui_kit::rgba(0xffd40055)
@@ -273,7 +280,7 @@ impl Velina {
                 letters
                     .line_rects(found.clone())
                     .into_iter()
-                    .map(|r| mark(r, color.into())),
+                    .map(|r| mark(r, color.into(), current)),
             );
         }
         if let Some(range) = self
@@ -285,7 +292,7 @@ impl Velina {
                 letters
                     .line_rects(range)
                     .into_iter()
-                    .map(|r| mark(r, p.fill.opacity(0.3))),
+                    .map(|r| mark(r, p.fill.opacity(0.3), false)),
             );
         }
         marks
@@ -349,22 +356,23 @@ impl Velina {
                 if bounds.size.width != laid.0 || bounds.size.height != laid.1 {
                     window.request_animation_frame();
                 }
+                window.insert_hitbox(bounds, HitboxBehavior::Normal)
             },
-            move |bounds, (), window, _| {
+            move |bounds, hitbox, window, _| {
                 // In all of these, nothing to do if the window is already gone.
                 let wheel = app.clone();
-                window.on_mouse_event(move |event: &ScrollEvent, phase, _, cx| {
-                    if phase == DispatchPhase::Capture && bounds.contains(&event.position) {
+                // Not under a menu, or under the column where it lies over the pages.
+                let over = hitbox.clone();
+                window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
+                    if phase == DispatchPhase::Capture && over.should_handle_scroll(window) {
                         let _ = wheel.update(cx, |app, cx| app.wheeled(event, cx));
                     }
                 });
                 let down = app.clone();
                 window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
-                    if phase == DispatchPhase::Bubble
-                        && event.button == MouseButton::Left
-                        && bounds.contains(&event.position)
+                    if phase == DispatchPhase::Bubble && event.button == MouseButton::Left && hitbox.is_hovered(window)
                     {
-                        let _ = down.update(cx, |app, cx| app.pressed(event, window, cx));
+                        let _ = down.update(cx, |app, cx| app.pressed(event, bounds, window, cx));
                     }
                 });
                 let drag = app.clone();
@@ -376,7 +384,12 @@ impl Velina {
                 let up = app.clone();
                 window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
                     if phase == DispatchPhase::Bubble && event.button == MouseButton::Left {
-                        let _ = up.update(cx, |app, _| app.reading.anchor = None);
+                        let _ = up.update(cx, |app, cx| {
+                            app.reading.anchor = None;
+                            if app.held.take().is_some() {
+                                cx.notify();
+                            }
+                        });
                     }
                 });
             },
@@ -388,8 +401,16 @@ impl Velina {
         .size_full()
     }
 
-    fn pressed(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn pressed(&mut self, event: &MouseDownEvent, view: Bounds<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         if !matches!(self.state, State::Open(_)) {
+            return;
+        }
+        if self.hold(event.position, view, cx) {
+            return;
+        }
+        // The column lies over the pages in a narrow window: done with it.
+        if self.floating && self.side.is_some() {
+            self.show_side(None, cx);
             return;
         }
         // So that Ctrl+C copies from the pages, not from the field to find.
@@ -412,6 +433,10 @@ impl Velina {
     }
 
     fn dragged(&mut self, to: Point<Pixels>, view: Bounds<Pixels>, cx: &mut Context<Self>) {
+        if self.held.is_some() {
+            self.pull(to, view, cx);
+            return;
+        }
         let Some(anchor) = self.reading.anchor else {
             return;
         };
@@ -458,6 +483,7 @@ impl Velina {
             .py(px(0.0))
             .rounded(px(6.0))
             .bg(p.field)
+            .cleanable(true)
             .text_size(u(13.0));
         h_flex()
             .min_w_0()
@@ -466,10 +492,10 @@ impl Velina {
             .child(div().w(u(180.0)).min_w(u(80.0)).child(Styled::h(field, u(28.0))))
             .children(status.map(|status| text(status, 12.0, p.muted).px(u(4.0)).flex_shrink_0()))
             .when(arrows, |s| {
-                s.child(self.tool("previous", "up", w.previous, false, p, cx, |app, _, cx| {
+                s.child(self.tool("previous", "up", w.previous, None, p, cx, |app, _, cx| {
                     app.step_match(false, cx)
                 }))
-                .child(self.tool("next", "down", w.next, false, p, cx, |app, _, cx| {
+                .child(self.tool("next", "down", w.next, None, p, cx, |app, _, cx| {
                     app.step_match(true, cx)
                 }))
             })

@@ -1,8 +1,9 @@
 //! The column on the left: the pages in small, or the index of the PDF.
 
 use super::{State, Velina};
-use crate::document::{Document, Thumb};
+use crate::document::{self, Document, Thumb};
 use crate::look::{self, Pal, icon, press, text, u};
+use crate::memory::Settings;
 use crate::outline;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
@@ -35,7 +36,7 @@ enum Small {
 
 #[derive(Default)]
 pub struct Side {
-    wants: Option<mpsc::Sender<(usize, u32)>>,
+    wants: Option<mpsc::Sender<document::Small>>,
     small: HashMap<usize, Small>,
     /// The entries of the index whose own entries show.
     open: HashSet<usize>,
@@ -49,13 +50,18 @@ pub struct Side {
 }
 
 impl Velina {
-    /// Forgets the old file, and starts on this one.
-    pub(super) fn new_side(&mut self, doc: &Document, turn: u64, window: &mut Window, cx: &mut Context<Self>) {
+    /// Has the small pages drawn again.
+    pub(super) fn forget_small(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         for (_, small) in self.column.small.drain() {
             if let Small::Drawn(picture) = small {
                 cx.drop_image(picture, Some(window));
             }
         }
+    }
+
+    /// Forgets the old file, and starts on this one.
+    pub(super) fn new_side(&mut self, doc: &Document, turn: u64, window: &mut Window, cx: &mut Context<Self>) {
+        self.forget_small(window, cx);
         let (wants, thumbs) = doc.draw_thumbs();
         self.column = Side {
             wants: Some(wants),
@@ -64,9 +70,10 @@ impl Velina {
             ..Default::default()
         };
         cx.spawn(async move |this, cx| {
-            while let Ok((page, thumb)) = thumbs.recv().await {
+            while let Ok((page, tone, thumb)) = thumbs.recv().await {
                 let going = this.update(cx, |app, cx| {
-                    if app.turn == turn {
+                    // One in the light of before is no use now.
+                    if app.turn == turn && tone == app.toned {
                         match thumb {
                             Thumb::Drawn(picture) => app.column.small.insert(page, Small::Drawn(picture)),
                             Thumb::Failed => app.column.small.insert(page, Small::Failed),
@@ -95,7 +102,7 @@ impl Velina {
         self.show_side(self.side.is_none().then_some(tab), cx);
     }
 
-    fn show_side(&mut self, tab: Option<Tab>, cx: &mut Context<Self>) {
+    pub(super) fn show_side(&mut self, tab: Option<Tab>, cx: &mut Context<Self>) {
         self.side = tab;
         self.column.last = tab.or(self.column.last);
         self.column.page_seen = None;
@@ -109,6 +116,10 @@ impl Velina {
             return None;
         }
         let w = self.words;
+        // A comic has no index: only the small pages, with no choice to make.
+        let indexed = matches!(&self.state, State::Open(doc) if doc.has_text());
+        let tab = if indexed { tab } else { Tab::Pages };
+        let floating = self.floating;
         let body = match tab {
             Tab::Pages => self.pages_list(cx),
             Tab::Index => self.index_list(p, cx),
@@ -127,10 +138,19 @@ impl Velina {
                 .bg(p.panel)
                 .border_r_1()
                 .border_color(p.line)
-                .child(tabs)
+                .when(floating, |s| s.absolute().top_0().left_0().shadow_lg().occlude())
+                .when(indexed, |s| s.child(tabs))
+                .when(!indexed, |s| s.pt(u(8.0)))
                 .child(div().flex_1().min_h_0().w_full().child(body))
                 .into_any_element(),
         )
+    }
+
+    /// After a choice, where the column hides the pages it goes away.
+    fn done_with_side(&mut self, cx: &mut Context<Self>) {
+        if self.floating {
+            self.show_side(None, cx);
+        }
     }
 
     fn tab(&self, id: &'static str, tab: Tab, name: &'static str, p: Pal, cx: &mut Context<Self>) -> AnyElement {
@@ -144,7 +164,8 @@ impl Velina {
                 .items_center()
                 .justify_center()
                 .rounded(u(6.0))
-                .when(on, |s| s.bg(p.dim))
+                .aria_selected(on)
+                .when(on, |s| s.bg(p.dim).border_1().border_color(p.accent))
                 .when(!on, |s| s.hover(move |s| s.bg(p.hover)))
                 .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
                 .child(text(name, 13.0, if on { p.accent } else { p.text })),
@@ -206,12 +227,13 @@ impl Velina {
             return None;
         };
         let &(w, h) = doc.pages.get(ix)?;
+        let paper = cx.global::<Settings>().tone.paper(!doc.has_text());
         let fit = (BOX.0 / w).min(BOX.1 / h);
         if !self.column.small.contains_key(&ix)
             && let Some(wants) = &self.column.wants
         {
             // With the thread gone the pages stay white, and can still be pressed.
-            let _ = wants.send((ix, (w * fit * window.scale_factor()).ceil() as u32));
+            let _ = wants.send((ix, ((w * fit * window.scale_factor()).ceil() as u32, self.toned)));
             self.column.small.insert(ix, Small::Asked);
         }
         let picture = match self.column.small.get(&ix) {
@@ -225,7 +247,7 @@ impl Velina {
             .flex()
             .items_center()
             .justify_center()
-            .bg(gpui_kit::white())
+            .bg(gpui_kit::rgb(paper))
             .map(|s| if on { s.shadow(look::ring(p)) } else { s.shadow_sm() })
             .when_some(picture, |s, picture| s.child(img(picture).size_full()))
             .when(failed, |s| s.child(text("⚠", 20.0, p.warn)));
@@ -243,6 +265,7 @@ impl Velina {
                 .justify_end()
                 .gap(u(6.0))
                 .pb(u(6.0))
+                .aria_selected(on)
                 .hover(move |s| s.bg(p.hover))
                 .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
                 .child(sheet)
@@ -253,7 +276,9 @@ impl Velina {
                 let _ = app.update(cx, |app, cx| {
                     // Pressed in the column, the page is in view there already.
                     app.column.page_seen = Some(app.rows.pages(app.rows.of(ix)).start);
+                    app.leave();
                     app.jump(ix, cx);
+                    app.done_with_side(cx);
                 });
             },
         ))
@@ -353,7 +378,9 @@ impl Velina {
                         .flex()
                         .items_center()
                         .rounded(u(6.0))
-                        .when(on, |s| s.bg(p.dim))
+                        .aria_selected(on)
+                        .when(entry.parent, |s| s.aria_expanded(open))
+                        .when(on, |s| s.bg(p.dim).border_1().border_color(p.accent))
                         .when(!on && to.is_some(), |s| s.hover(move |s| s.bg(p.hover)))
                         .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
                         .child(fold)
@@ -373,7 +400,11 @@ impl Velina {
                     Some(title),
                     move |_, _, cx| {
                         if let Some((page, down)) = to {
-                            let _ = app.update(cx, |app, cx| app.jump_into(page, down, cx));
+                            let _ = app.update(cx, |app, cx| {
+                                app.leave();
+                                app.jump_into(page, down, cx);
+                                app.done_with_side(cx);
+                            });
                         }
                     },
                 ))

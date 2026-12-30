@@ -8,6 +8,7 @@ mod memory;
 mod outline;
 mod selection;
 mod spread;
+mod tone;
 mod zoom;
 
 use gpui_kit::prelude::*;
@@ -46,7 +47,9 @@ fn main() {
     let files: Vec<PathBuf> = std::env::args_os().skip(1).map(Into::into).collect();
     gpui_kit::application().with_assets(assets::Assets).run(move |cx| {
         gpui_kit::init(cx);
-        look::apply(look::system_dark(cx), 1.0, cx);
+        let settings = memory::settings();
+        cx.set_global(settings);
+        look::apply(look::system_dark(cx), settings.text as f32 / 100.0, cx);
         look::use_system_font(cx);
         app::bind_keys(cx);
         cx.on_window_closed(|cx, _| {
