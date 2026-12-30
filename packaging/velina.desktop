@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=Velina
+GenericName=PDF Reader
+GenericName[it]=Lettore PDF
+Comment=Read PDF documents
+Comment[it]=Leggi documenti PDF
+Exec=velina %F
+Icon=velina
+Categories=Office;Viewer;
+Keywords=pdf;reader;
+MimeType=application/pdf;
+StartupWMClass=velina
+Terminal=false

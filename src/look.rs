@@ -1,0 +1,405 @@
+//! How the window looks. The greys and the shapes are those of Bollino, Stiva, Pressa and RenameBot; the teal is Velina's.
+
+use gpui_kit::base::A11yDisabledExt as _;
+use gpui_kit::component::{Theme, ThemeMode, TitleBar, tooltip::Tooltip};
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    AnyElement, AnyView, App, Bounds, BoxShadow, ClickEvent, DefiniteLength, Div, ElementId, ExternalPaths, Global,
+    Hsla, MouseButton, PathBuilder, Pixels, Point, Rems, Role, SharedString, Stateful, Svg, Window, WindowAppearance,
+    WindowBounds, WindowControlArea, WindowDecorations, WindowOptions, canvas, div, font, point, px, relative, rems,
+    rgb, size, svg, white,
+};
+use std::path::PathBuf;
+
+/// The size of text the library calls one rem.
+const REM: f32 = 16.0;
+
+/// The colours in use.
+#[derive(Clone, Copy)]
+pub struct Pal {
+    pub bg: Hsla,
+    pub panel: Hsla,
+    /// The cards that stand on the window, and the lists in them.
+    pub list: Hsla,
+    pub field: Hsla,
+    /// The outline of what one can write in or press.
+    pub edge: Hsla,
+    /// Between one part of the window and the next.
+    pub line: Hsla,
+    pub text: Hsla,
+    pub muted: Hsla,
+    pub title: Hsla,
+    pub hover: Hsla,
+    pub pressed: Hsla,
+    /// The accent as text or outline.
+    pub accent: Hsla,
+    /// Behind a selected row.
+    pub dim: Hsla,
+    pub warn: Hsla,
+    /// The main button, white on teal in both appearances.
+    pub fill: Hsla,
+    pub fill_hover: Hsla,
+}
+
+impl Global for Pal {}
+
+fn palette(dark: bool) -> Pal {
+    let c = |hex: u32| -> Hsla { rgb(hex).into() };
+    let (fill, fill_hover) = (c(0x0f6e66), c(0x138178));
+    if dark {
+        Pal {
+            bg: c(0x1a1c1e),
+            panel: c(0x222527),
+            list: c(0x2a2d30),
+            field: c(0x34383b),
+            edge: c(0x767b80),
+            line: c(0x3b4044),
+            text: c(0xe8eaec),
+            muted: c(0x9ba1a7),
+            title: c(0x0f1011),
+            hover: c(0x34383b),
+            pressed: c(0x4c5258),
+            accent: c(0x7fd4c9),
+            dim: c(0x173c39),
+            warn: c(0xe3a63c),
+            fill,
+            fill_hover,
+        }
+    } else {
+        Pal {
+            bg: c(0xecedee),
+            panel: c(0xf5f6f7),
+            list: c(0xffffff),
+            field: c(0xffffff),
+            edge: c(0x868b90),
+            line: c(0xdadde0),
+            text: c(0x1c1e20),
+            muted: c(0x555b61),
+            title: c(0xe0e2e4),
+            hover: c(0xdcdfe1),
+            pressed: c(0xcdd1d4),
+            accent: c(0x0d625b),
+            dim: c(0xd5efec),
+            warn: c(0x855600),
+            fill,
+            fill_hover,
+        }
+    }
+}
+
+pub fn pal(cx: &App) -> Pal {
+    *cx.global::<Pal>()
+}
+
+/// Whether the system is dark. `VELINA_APPEARANCE` answers for it, for the screenshots.
+pub fn system_dark(cx: &App) -> bool {
+    match std::env::var("VELINA_APPEARANCE").as_deref() {
+        Ok("dark") => true,
+        Ok("light") => false,
+        _ => matches!(
+            cx.window_appearance(),
+            WindowAppearance::Dark | WindowAppearance::VibrantDark
+        ),
+    }
+}
+
+/// A length that follows the zoom of the window. `u(12.0)` is 12 pixels at 100%.
+pub fn u(pixels: f32) -> Rems {
+    rems(pixels / REM)
+}
+
+/// Dresses the library in the colours of the window. Called again when the system changes appearance or the zoom does.
+pub fn apply(dark: bool, zoom: f32, cx: &mut App) {
+    let p = palette(dark);
+    cx.set_global(p);
+    Theme::change(if dark { ThemeMode::Dark } else { ThemeMode::Light }, None, cx);
+    Theme::update(cx, |t| {
+        t.font_size = px(REM * zoom);
+        t.radius = px(8.0);
+        t.radius_lg = px(14.0);
+        t.shadow = true;
+        t.background = p.bg;
+        t.foreground = p.text;
+        t.border = p.line;
+        t.window_border = p.line;
+        t.input = p.edge;
+        t.ring = p.accent;
+        t.caret = p.text;
+        t.selection = p.fill.opacity(if dark { 0.55 } else { 0.25 });
+        t.muted = p.hover;
+        t.muted_foreground = p.muted;
+        t.accent = p.hover;
+        t.accent_foreground = p.text;
+        t.popover = p.panel;
+        t.popover_foreground = p.text;
+        t.link = p.accent;
+        t.primary = p.fill;
+        t.primary_hover = p.fill_hover;
+        t.primary_active = p.fill;
+        t.primary_foreground = white();
+        t.secondary = p.field;
+        t.secondary_hover = p.hover;
+        t.secondary_active = p.pressed;
+        t.secondary_foreground = p.text;
+        t.button_secondary = p.field;
+        t.button_secondary_hover = p.hover;
+        t.button_secondary_active = p.pressed;
+        t.button_secondary_foreground = p.text;
+        t.table = p.list;
+        t.table_head = p.list;
+        t.table_head_foreground = p.muted;
+        t.table_even = p.list;
+        t.table_hover = p.hover.opacity(0.5);
+        t.table_active = p.dim;
+        t.table_active_border = p.dim;
+        t.table_row_border = p.line;
+        t.list_active = p.dim;
+        t.list_hover = p.hover;
+        t.title_bar = p.title;
+        t.title_bar_border = p.title;
+        t.progress_bar = p.fill;
+        t.scrollbar = p.list.opacity(0.0);
+        t.scrollbar_thumb = p.edge.opacity(0.6);
+        t.scrollbar_thumb_hover = p.edge;
+        t.drag_border = p.accent;
+    });
+}
+
+/// On Linux, the font fontconfig gives for "sans-serif", as the rest of the desktop shows it: the library would look
+/// for one few systems have and fall back on a list of its own. Windows and macOS already get theirs. Called once,
+/// after the first `apply`.
+pub fn use_system_font(cx: &mut App) {
+    if !cfg!(target_os = "linux") {
+        return;
+    }
+    let asked = std::process::Command::new("fc-match")
+        .args(["-f", "%{family[0]}", "sans-serif:weight=80"])
+        .output();
+    let Some(family) = asked
+        .ok()
+        .filter(|o| o.status.success())
+        .and_then(|o| String::from_utf8(o.stdout).ok())
+    else {
+        return;
+    };
+    if cx.text_system().all_font_names().contains(&family) {
+        Theme::update(cx, |t| t.font_family = family.into());
+    }
+}
+
+/// The height of a line that the interface font itself asks for, which is what egui used; without this GPUI spreads
+/// lines to 1.6 times the size of the text. For `.line_height(..)` on the root of the window.
+pub fn line_height(cx: &App) -> DefiniteLength {
+    let fonts = cx.text_system();
+    let id = fonts.resolve_font(&font(cx.theme().font_family.clone()));
+    let tall = f32::from(fonts.ascent(id, px(100.0))).abs() + f32::from(fonts.descent(id, px(100.0))).abs();
+    relative((tall / 100.0).clamp(1.1, 1.6))
+}
+
+/// On Linux the shadow around a window that draws its own frame is part of its surface: 20 pixels on every side, so this
+/// is what the size GPUI knows has more than the window as it is seen. An app that saves its size has to take it off.
+pub const SHADOW: f32 = if cfg!(target_os = "linux") { 40.0 } else { 0.0 };
+
+fn on_wayland() -> bool {
+    ["WAYLAND_DISPLAY", "WAYLAND_SOCKET"]
+        .iter()
+        .any(|name| std::env::var_os(name).is_some_and(|v| !v.is_empty()))
+}
+
+/// How the window opens: no frame of the system, since `title_bar` draws it, except for the three buttons on macOS.
+/// `start` and `min` are the measures of the window as it is seen.
+pub fn window_options(app_id: &str, title: &str, start: [f32; 2], min: [f32; 2], cx: &App) -> WindowOptions {
+    // An X11 window counts the shadow in its size. A Wayland compositor hears the size before the library adds the
+    // shadow, and gives it back as the size of the window as it is seen (measured on sway).
+    let shadow = if on_wayland() { 0.0 } else { SHADOW };
+    let (start, min) = (start.map(|side| side + shadow), min.map(|side| side + shadow));
+    let bounds = Bounds::centered(None, size(px(start[0]), px(start[1])), cx);
+    let mut options = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        window_min_size: Some(size(px(min[0]), px(min[1]))),
+        window_decorations: Some(WindowDecorations::Client),
+        app_id: Some(app_id.to_owned()),
+        ..TitleBar::window_options()
+    };
+    if let Some(bar) = &mut options.titlebar {
+        bar.title = Some(title.to_owned().into());
+    }
+    options
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Caption {
+    Minimize,
+    Maximize,
+    Restore,
+    Close,
+}
+
+/// One button of the title bar. Not a stop of the Tab key: the caption buttons of a window never are, the system has
+/// keys for them. On Windows the system does the click, from the area declared here.
+pub fn caption_button(
+    id: &'static str,
+    icon: Caption,
+    label: SharedString,
+    p: Pal,
+    act: impl Fn(&mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let hover = if icon == Caption::Close {
+        rgb(0xe81123).into()
+    } else {
+        p.hover
+    };
+    let hover_ink = if icon == Caption::Close { white() } else { p.text };
+    let tip = label.clone();
+    div()
+        .id(id)
+        .role(Role::Button)
+        .aria_label(label)
+        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+        .w(u(46.0))
+        .h_full()
+        .text_color(p.muted)
+        // Over the bar that drags the window: without this Windows would take a click here for a grab of the bar.
+        .occlude()
+        .hover(move |s| s.bg(hover).text_color(hover_ink))
+        .when(cfg!(windows), |s| {
+            s.window_control_area(match icon {
+                Caption::Minimize => WindowControlArea::Min,
+                Caption::Maximize | Caption::Restore => WindowControlArea::Max,
+                Caption::Close => WindowControlArea::Close,
+            })
+        })
+        .when(!cfg!(windows), |s| {
+            // Without this the press would also start moving the window.
+            s.on_mouse_down(MouseButton::Left, |_, window, cx| {
+                window.prevent_default();
+                cx.stop_propagation();
+            })
+            .on_click(move |_, window, cx| {
+                cx.stop_propagation();
+                act(window, cx);
+            })
+        })
+        .child(
+            canvas(
+                |_, _, _| (),
+                move |b, _, window, _| {
+                    // Grey, and white under the pointer: the colour the button gives its text.
+                    let ink = window.text_style().color;
+                    let k = f32::from(window.rem_size()) / REM;
+                    let c = b.center();
+                    let at = |x: f32, y: f32| c + point(px(x * k), px(y * k));
+                    let frame = |a: Point<Pixels>, b: Point<Pixels>| [a, point(b.x, a.y), b, point(a.x, b.y), a];
+                    match icon {
+                        Caption::Minimize => stroke(window, &[at(-5.0, 0.0), at(5.0, 0.0)], 1.3, ink),
+                        Caption::Maximize => stroke(window, &frame(at(-5.0, -5.0), at(5.0, 5.0)), 1.3, ink),
+                        Caption::Restore => {
+                            stroke(window, &frame(at(-5.0, -3.0), at(3.0, 5.0)), 1.3, ink);
+                            stroke(window, &[at(-2.0, -5.0), at(5.0, -5.0), at(5.0, 2.0)], 1.3, ink);
+                        }
+                        Caption::Close => {
+                            stroke(window, &[at(-5.0, -5.0), at(5.0, 5.0)], 1.6, ink);
+                            stroke(window, &[at(-5.0, 5.0), at(5.0, -5.0)], 1.6, ink);
+                        }
+                    }
+                },
+            )
+            .size_full(),
+        )
+}
+
+/// The outline that shows which control the keyboard has reached. A shadow, so it takes no room and moves nothing.
+pub fn ring(p: Pal) -> Vec<BoxShadow> {
+    vec![BoxShadow::new(px(0.0), px(0.0), p.accent).spread_radius(px(2.0))]
+}
+
+/// What every hand-made control starts from: a name and a role for a screen reader, a stop of the Tab key, and the ring
+/// while the keyboard is on it. Enter and Space click it, as the mouse does.
+pub fn control(
+    id: impl Into<ElementId>,
+    role: Role,
+    name: impl Into<SharedString>,
+    enabled: bool,
+    p: Pal,
+) -> Stateful<Div> {
+    let el = div().id(id).role(role).aria_label(name);
+    if enabled {
+        el.focusable().tab_stop(true).focus_visible(move |s| s.shadow(ring(p)))
+    } else {
+        el.opacity(0.45)
+    }
+}
+
+/// Ends a control: what a press does and its tooltip, or its being off for a screen reader too.
+pub fn press(
+    el: Stateful<Div>,
+    enabled: bool,
+    hint: Option<SharedString>,
+    on_press: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    let el = if enabled { el.on_click(on_press) } else { el };
+    el.when_some(hint, |el, hint| el.tooltip(tip(hint)))
+        .a11y_disabled(!enabled)
+        .into_any_element()
+}
+
+pub fn tip(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    let text: SharedString = text.into();
+    move |window, cx| Tooltip::new(text.clone()).build(window, cx)
+}
+
+/// One of Velina's icons, by file name.
+pub fn icon(name: &'static str, size: f32, color: Hsla) -> Svg {
+    svg()
+        .path(SharedString::from(format!("velina/{name}.svg")))
+        .size(u(size))
+        .flex_shrink_0()
+        .text_color(color)
+}
+
+pub fn text(s: impl Into<SharedString>, size: f32, color: Hsla) -> Div {
+    let s: SharedString = s.into();
+    div().text_size(u(size)).text_color(color).child(s)
+}
+
+const DROP_GROUP: &str = "drop-files";
+
+/// Makes the whole of `el` take files dragged from the file manager, wherever they are let go. Works on Windows, macOS,
+/// X11 and native Wayland. `drop_cover` shows it, in whatever part of `el` it is put.
+pub fn drop_zone(el: Stateful<Div>, on_files: impl Fn(Vec<PathBuf>, &mut Window, &mut App) + 'static) -> Stateful<Div> {
+    el.relative()
+        .group(DROP_GROUP)
+        .on_drop(move |paths: &ExternalPaths, window, cx| {
+            cx.stop_propagation();
+            on_files(paths.paths().to_vec(), window, cx);
+        })
+}
+
+/// Covers the element it is put in (which has to be `relative`) with `label` while files are over the `drop_zone`
+/// around it. It goes in last, to be above everything else.
+pub fn drop_cover(label: impl Into<SharedString>, p: Pal) -> Div {
+    div()
+        .invisible()
+        .absolute()
+        .inset(px(8.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(14.0))
+        .border_2()
+        .border_color(p.accent)
+        .bg(p.dim.opacity(0.94))
+        // GPUI looks at the style for the group only on an element that listens to something itself.
+        .drag_over::<ExternalPaths>(|s, _, _, _| s)
+        .group_drag_over::<ExternalPaths>(DROP_GROUP, |s| s.visible())
+        .child(text(label, 20.0, p.text))
+}
+
+/// The same in a colour already worked out, such as the one of the text around it.
+pub fn stroke(window: &mut Window, points: &[Point<Pixels>], width: f32, color: Hsla) {
+    let mut path = PathBuilder::stroke(px(width));
+    path.add_polygon(points, false);
+    if let Ok(path) = path.build() {
+        window.paint_path(path, color);
+    }
+}

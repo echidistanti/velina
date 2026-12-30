@@ -1,0 +1,34 @@
+[package]
+name = "velina"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+description = "A minimal PDF reader in Rust and GPUI"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/echidistanti/velina"
+
+[dependencies]
+async-channel = "2.5.0"
+gpui-kit = "1.1.0"
+image = { version = "0.25", default-features = false, features = ["png"] }
+# The page renderer of PdfCraft (MIT OR Apache-2.0), pinned.
+pdfcraft-render = { git = "https://github.com/storytold/pdfcraft", rev = "58b865115e42fe941dddc5390461ee21bd1e87f5" }
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.release]
+lto = "thin"
+strip = true
+
+# The same patched crates PdfCraft builds its renderer with: they do not carry over to who depends on it.
+[patch.crates-io]
+hayro = { git = "https://github.com/storytold/craft-libs", rev = "6dc4623c5cd93888bba2a22743e715eee46ae3df" }
+hayro-interpret = { git = "https://github.com/storytold/craft-libs", rev = "6dc4623c5cd93888bba2a22743e715eee46ae3df" }
+hayro-syntax = { git = "https://github.com/storytold/craft-libs", rev = "6dc4623c5cd93888bba2a22743e715eee46ae3df" }
+hayro-jbig2 = { git = "https://github.com/storytold/craft-libs", rev = "6dc4623c5cd93888bba2a22743e715eee46ae3df" }
+hayro-cmap = { git = "https://github.com/storytold/craft-libs", rev = "6dc4623c5cd93888bba2a22743e715eee46ae3df" }
+hayro-postscript = { git = "https://github.com/storytold/craft-libs", rev = "6dc4623c5cd93888bba2a22743e715eee46ae3df" }
+lopdf = { git = "https://github.com/storytold/pdfcraft", rev = "58b865115e42fe941dddc5390461ee21bd1e87f5" }
+vello_common = { git = "https://github.com/storytold/pdfcraft", rev = "58b865115e42fe941dddc5390461ee21bd1e87f5" }
+vello_cpu = { git = "https://github.com/storytold/pdfcraft", rev = "58b865115e42fe941dddc5390461ee21bd1e87f5" }
