@@ -383,7 +383,7 @@ impl Document {
                 }
                 waiting.extend(inbox.try_iter());
                 while waiting.len() > WAITING {
-                    if let Some((page, (_, tone, _))) = waiting.pop_front()
+                    if let Some((page, (_, tone, ..))) = waiting.pop_front()
                         && out.send_blocking((page, tone, Thumb::Skipped)).is_err()
                     {
                         return;
