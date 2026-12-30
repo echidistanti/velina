@@ -157,6 +157,16 @@ import -window root "$out/38-turned.png"
 xdotool key Escape; xdotool key ctrl+shift+s; sleep 4; xdotool key ctrl+q; wait $pid || true
 rotated="$(python3 -c "import sys, pypdf; print([p.rotation for p in pypdf.PdfReader(sys.argv[1]).pages])" "$forms/turned rotated.pdf" || true)"; echo "$rotated"
 
+# A link to a note half way down the last page, and back.
+"$app" "$PWD/tests/data/links.pdf" >> "$out/log.txt" 2>&1 & pid=$!; sleep 10
+xdotool windowactivate --sync "$(xdotool search --onlyvisible --class velina | head -1)" || true
+xdotool mousemove 200 310; sleep 2
+import -window root "$out/39-link-address.png"
+xdotool mousemove 200 250 click 1; sleep 2
+import -window root "$out/40-link-followed.png"
+xdotool key ctrl+q; wait $pid || true
+followed="$(python3 -c "import json; print([e['place']['page'] for f, e in json.load(open('$VELINA_HOME/places.json')).items() if f.endswith('links.pdf')])")"; echo "link to $followed"
+
 # Comics: a big CBZ, that has to open at once, and a solid CBR made by the real RAR. Page 5 is a double one.
 comic=$(mktemp -d); mkdir "$comic/pages"
 for n in $(seq 1 12); do
@@ -190,5 +200,6 @@ echo "left behind: $(ls -d /tmp/velina-*/ 2> /dev/null | grep -v velina-home || 
 # Last, so that the pictures are all there to look at.
 grep -q "line 3" <<< "$copied"
 test "$closed" = "[2]"
+test "$followed" = "[2]"
 test "$rotated" = "[90, 90, 90]"
 grep -qx "name=Mario Rossi code=abcde date=31/12/2026 total=12.5 agree=/Yes colour=/green city=Torino notes=one two place=Napoli" <<< "$filled"

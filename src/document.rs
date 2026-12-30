@@ -2,6 +2,7 @@
 
 use crate::comic::{Comic, Shelf, TALLEST};
 use crate::forms::{Barred, Copy, Form, Paper, Refusal};
+use crate::links::{self, Link};
 use crate::outline::{self, Entry};
 use crate::tone::Tone;
 use crate::turn::Turn;
@@ -174,6 +175,8 @@ pub struct Document {
     /// Width and height of each page as it is turned, in points. In a comic, a guess until `sizes` says.
     pub pages: Vec<Size>,
     pub outline: Vec<Entry>,
+    /// In the order of the pages.
+    pub links: Vec<Link>,
     /// The form, if there is one to fill, or why it cannot be.
     pub form: Result<Option<Form>, Barred>,
     turn: Turn,
@@ -197,13 +200,13 @@ impl Drop for Document {
 impl Document {
     /// Reads the file and starts its thread. Slow on big files: not for the thread of the window.
     pub fn open(path: &Path, password: Option<&str>, drawn: async_channel::Sender<Drawn>) -> Result<Self, OpenError> {
-        let (source, pages, outline, form) = match Comic::open(path).map_err(OpenError::Invalid)? {
+        let (source, pages, outline, links, form) = match Comic::open(path).map_err(OpenError::Invalid)? {
             Some(comic) => {
                 let comic = Arc::new(comic);
                 // The other pages are taken to be as big as the first, until they are measured.
                 let first = first_size(&comic).map_or((600.0, 900.0), points);
                 let pages = vec![first; comic.count()];
-                (Source::Comic(comic), pages, Vec::new(), Ok(None))
+                (Source::Comic(comic), pages, Vec::new(), Vec::new(), Ok(None))
             }
             None => {
                 let bytes = Arc::new(std::fs::read(path).map_err(|e| OpenError::Invalid(e.to_string()))?);
@@ -219,9 +222,10 @@ impl Document {
                 };
                 let sizes = Arc::new(pages.clone());
                 let outline = outline::flat(&info.outline, &info.pages);
+                let links = links::read(&info);
                 let form = Form::open(&bytes, password, &info);
                 let paper = Arc::new(Paper::new(bytes, form.as_ref().ok().and_then(Option::as_ref)));
-                (Source::Pdf { paper, config, sizes }, pages, outline, form)
+                (Source::Pdf { paper, config, sizes }, pages, outline, links, form)
             }
         };
         if pages.is_empty() {
@@ -287,6 +291,7 @@ impl Document {
         Ok(Self {
             pages,
             outline,
+            links,
             form,
             turn: Turn::default(),
             path: path.to_owned(),

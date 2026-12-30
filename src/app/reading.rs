@@ -285,6 +285,10 @@ impl Velina {
         cx.notify();
     }
 
+    pub(super) fn selecting(&self) -> bool {
+        self.reading.selection.is_some()
+    }
+
     pub(super) fn copy(&mut self, cx: &mut Context<Self>) {
         let Some(selection) = self.reading.selection else {
             return;

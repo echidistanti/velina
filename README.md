@@ -24,7 +24,10 @@ aprire (XFA dinamici) non si possono compilare. Quello che scrivi in un campo pa
 Ruota tutto il documento di un quarto di giro per volta (Ctrl+R a destra, Ctrl+Maiusc+R a sinistra) e se ne ricorda. "Salva
 con nome" scrive una copia ruotata; i fumetti ruotano solo a schermo.
 
-Da fare: link, ricarica automatica, "Apri con…".
+I link portano alla nota, alla pagina o al sito, che si apre nel browser: fermandoti sopra vedi dove vanno, e Alt+← torna
+indietro. Quelli che aprirebbero un file del computer o un programma non fanno niente.
+
+Da fare: ricarica automatica, "Apri con…".
 
 ## Tasti
 

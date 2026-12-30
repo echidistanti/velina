@@ -20,19 +20,22 @@ pub fn flat(items: &[OutlineItem], pages: &[PageInfo]) -> Vec<Entry> {
     out
 }
 
+/// The page something goes to, if there is one, and how far down it, from 0 to 1.
+pub fn place(page: usize, view: &DestView, pages: &[PageInfo]) -> Option<(usize, f32)> {
+    let info = pages.get(page)?;
+    let (left, top) = match *view {
+        DestView::Xyz { left, top, .. } => (left, top),
+        DestView::FitH { top } => (None, top),
+        DestView::FitV { left } => (left, None),
+        DestView::FitR { rect } => (Some(rect[0]), Some(rect[3])),
+        DestView::Top | DestView::Fit => (None, None),
+    };
+    Some((page, info.dest_fraction(left, top, 0)[1].unwrap_or(0.0)))
+}
+
 fn add(items: &[OutlineItem], pages: &[PageInfo], depth: usize, out: &mut Vec<Entry>) {
     for item in items {
-        let to = item.page.and_then(|page| {
-            let info = pages.get(page)?;
-            let (left, top) = match item.view {
-                DestView::Xyz { left, top, .. } => (left, top),
-                DestView::FitH { top } => (None, top),
-                DestView::FitV { left } => (left, None),
-                DestView::FitR { rect } => (Some(rect[0]), Some(rect[3])),
-                DestView::Top | DestView::Fit => (None, None),
-            };
-            Some((page, info.dest_fraction(left, top, 0)[1].unwrap_or(0.0)))
-        });
+        let to = item.page.and_then(|page| place(page, &item.view, pages));
         out.push(Entry {
             // Some files break a title over two lines.
             title: item.title.split_whitespace().collect::<Vec<_>>().join(" "),

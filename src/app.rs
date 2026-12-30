@@ -2,6 +2,7 @@
 
 mod bars;
 mod forms;
+mod links;
 mod menu;
 mod reading;
 mod side;
@@ -566,6 +567,7 @@ impl Velina {
         let paper = self.toned.paper(!doc.has_text());
         self.reading.want(ix);
         let marks = self.marks(ix, f32::from(width) / w, cx);
+        let links = self.links(ix, f32::from(width) / w, cx);
         let spots = self.spots(ix, f32::from(width) / w, window, cx);
         let second = self.rows.pages(self.rows.of(ix)).start != ix;
         let page = self.pages.entry(ix).or_default();
@@ -585,6 +587,7 @@ impl Velina {
                 s.child(img(picture.clone()).size_full())
             })
             .children(marks)
+            .children(links)
             .children(spots)
             // The fold between two pages, faint enough not to cut a drawing that crosses it.
             .when(second, |s| {
