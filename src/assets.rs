@@ -11,6 +11,10 @@ impl AssetSource for Assets {
             "velina/open.svg" => Some(include_bytes!("../assets/icons/open.svg")),
             "velina/zoom-in.svg" => Some(include_bytes!("../assets/icons/zoom-in.svg")),
             "velina/zoom-out.svg" => Some(include_bytes!("../assets/icons/zoom-out.svg")),
+            "velina/find.svg" => Some(include_bytes!("../assets/icons/find.svg")),
+            "velina/up.svg" => Some(include_bytes!("../assets/icons/up.svg")),
+            "velina/down.svg" => Some(include_bytes!("../assets/icons/down.svg")),
+            "velina/close.svg" => Some(include_bytes!("../assets/icons/close.svg")),
             _ => None,
         };
         match ours {

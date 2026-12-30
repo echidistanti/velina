@@ -1,5 +1,7 @@
 //! The window: one bar at the top and the pages under it, one after the other.
 
+mod reading;
+
 use crate::document::{Document, Drawn, WIDEST, near};
 use crate::i18n::{Words, words};
 use crate::look::{self, Caption, Pal, caption_button, icon, pal, press, text, u};
@@ -9,9 +11,8 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{TitleBar, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, Decorations, DispatchPhase, Entity, FocusHandle, KeyBinding, ListAlignment, ListOffset,
-    ListState, PathPromptOptions, Pixels, RenderImage, Role, ScrollEvent, SharedString, Subscription, Window, canvas,
-    div, img, list, px,
+    AnyElement, App, Context, Decorations, Entity, FocusHandle, KeyBinding, ListAlignment, ListOffset, ListState,
+    PathPromptOptions, Pixels, RenderImage, Role, ScrollEvent, SharedString, Subscription, Window, div, img, list, px,
 };
 use pdfcraft_render::OpenError;
 use std::collections::HashMap;
@@ -22,8 +23,27 @@ use std::time::Duration;
 gpui_kit::actions!(
     velina,
     [
-        Open, Quit, FullScreen, PageDown, PageUp, LineDown, LineUp, PanLeft, PanRight, First, Last, ZoomIn, ZoomOut,
-        ActualSize, FitWidth, FitPage
+        Open,
+        Quit,
+        FullScreen,
+        PageDown,
+        PageUp,
+        LineDown,
+        LineUp,
+        PanLeft,
+        PanRight,
+        First,
+        Last,
+        ZoomIn,
+        ZoomOut,
+        ActualSize,
+        FitWidth,
+        FitPage,
+        Find,
+        FindNext,
+        FindPrevious,
+        Copy,
+        Dismiss
     ]
 );
 
@@ -56,6 +76,11 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-0", ActualSize, here),
         KeyBinding::new("ctrl-1", FitWidth, here),
         KeyBinding::new("ctrl-2", FitPage, here),
+        KeyBinding::new("ctrl-f", Find, here),
+        KeyBinding::new("f3", FindNext, here),
+        KeyBinding::new("shift-f3", FindPrevious, here),
+        KeyBinding::new("ctrl-c", CopyText, pages),
+        KeyBinding::new("escape", Dismiss, here),
     ]);
 }
 
@@ -97,6 +122,7 @@ pub struct Velina {
     saved: Option<Place>,
     saving: bool,
     password: Entity<InputState>,
+    reading: reading::Reading,
     _watching: Vec<Subscription>,
     /// Counts the files opened here, so that late answers about an old one are dropped.
     turn: u64,
@@ -107,7 +133,8 @@ impl Velina {
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         let password = cx.new(|cx| InputState::new(window, cx).placeholder(words().password).masked(true));
-        let watching = vec![
+        let reading = reading::Reading::new(window, cx);
+        let mut watching = vec![
             cx.subscribe_in(&password, window, |app, _, e: &InputEvent, window, cx| {
                 if matches!(e, InputEvent::PressEnter { .. }) {
                     app.unlock(window, cx);
@@ -119,6 +146,7 @@ impl Velina {
                 async {}
             }),
         ];
+        watching.push(reading.watch(window, cx));
         let weak = cx.entity().downgrade();
         window.on_window_should_close(cx, move |_, cx| {
             // Nothing to remember if the view is already gone.
@@ -142,6 +170,7 @@ impl Velina {
             saved: None,
             saving: false,
             password,
+            reading,
             _watching: watching,
             turn: 0,
         };
@@ -185,6 +214,7 @@ impl Velina {
             }
         }
         self.state = State::Loading;
+        self.reading.clear(window, cx);
         self.list.reset(0);
         let name: SharedString = path
             .file_name()
@@ -209,6 +239,7 @@ impl Velina {
                         app.list.reset(doc.pages.len());
                         // Laid out again, now that there are pages to measure.
                         app.laid.0 = px(0.0);
+                        app.read_text(&doc, turn, cx);
                         app.state = State::Open(doc);
                     }
                     Err(e @ (OpenError::NeedsPassword | OpenError::WrongPassword)) => {
@@ -300,6 +331,9 @@ impl Velina {
         let wanted = ((f32::from(width) * window.scale_factor()).round().max(1.0) as u32).min(WIDEST);
         let room = self.laid.0;
         let spare = width + px(2.0 * MARGIN) - room;
+        self.reading.want(ix);
+        let marks = self.marks(ix, f32::from(width) / w, cx);
+        let frame = self.frame(ix);
         let page = self.pages.entry(ix).or_default();
         let have = page.picture.as_ref().map(|(at, _)| *at);
         if have != Some(wanted) && page.asked != Some(wanted) && page.failed != Some(wanted) {
@@ -307,6 +341,8 @@ impl Velina {
             doc.ask(ix, wanted);
         }
         let sheet = div()
+            .relative()
+            .cursor_text()
             .w(width)
             .h(height)
             .bg(gpui_kit::white())
@@ -314,6 +350,8 @@ impl Velina {
             .when_some(page.picture.as_ref(), |s, (_, picture)| {
                 s.child(img(picture.clone()).size_full())
             })
+            .children(marks)
+            .child(frame)
             .when(page.failed == Some(wanted), |s| {
                 s.flex().items_center().justify_center().child(text("⚠", 32.0, p.warn))
             });
@@ -552,7 +590,9 @@ impl Velina {
                     .text_ellipsis(),
             )
             .children(place.map(|place| text(place, 13.0, p.muted).flex_shrink_0()));
-        let zoom = matches!(self.state, State::Open(_)).then(|| self.zoom_controls(p, cx));
+        let open_now = matches!(self.state, State::Open(_));
+        let find = open_now.then(|| self.find_button(p, cx));
+        let zoom = open_now.then(|| self.zoom_controls(p, cx));
         let buttons = h_flex()
             .h_full()
             .child(caption_button(
@@ -583,6 +623,7 @@ impl Velina {
                         .h_full()
                         .gap(u(8.0))
                         .flex_shrink_0()
+                        .children(find)
                         .children(zoom)
                         .when(ours, |s| s.child(buttons)),
                 ),
@@ -704,6 +745,7 @@ impl Render for Velina {
         let p = pal(cx);
         let w = self.words;
         self.lay_out(window);
+        self.reading.new_frame();
         self.follow(cx);
         let body = match &self.state {
             State::Open(doc) => {
@@ -715,26 +757,14 @@ impl Render for Velina {
                     app.update(cx, |app, cx| app.page(ix, window, cx))
                 })
                 .size_full();
-                let app = cx.entity().downgrade();
-                // The wheel is heard before the list takes it, for zoom and sideways movement.
-                let wheel = canvas(
-                    |_, _, _| (),
-                    move |bounds, _, window, _| {
-                        window.on_mouse_event(move |event: &ScrollEvent, phase, _, cx| {
-                            if phase == DispatchPhase::Capture && bounds.contains(&event.position) {
-                                // Nothing to do if the window is already gone.
-                                let _ = app.update(cx, |app, cx| app.wheeled(event, cx));
-                            }
-                        });
-                    },
-                )
-                .absolute()
-                .size_full();
+                let ears = self.ears(cx);
+                let panel = self.reading.open.then(|| self.find_panel(p, cx));
                 div()
                     .relative()
                     .size_full()
                     .child(pages)
-                    .child(wheel)
+                    .child(ears)
+                    .children(panel)
                     .into_any_element()
             }
             State::Locked { wrong, .. } => self.locked(*wrong, p, cx),
@@ -794,6 +824,11 @@ impl Render for Velina {
             .on_action(cx.listener(|app, _: &ActualSize, _, cx| app.set_zoom(Zoom::Percent(1.0), cx)))
             .on_action(cx.listener(|app, _: &FitWidth, _, cx| app.set_zoom(Zoom::Width, cx)))
             .on_action(cx.listener(|app, _: &FitPage, _, cx| app.set_zoom(Zoom::Page, cx)))
+            .on_action(cx.listener(|app, _: &Find, window, cx| app.open_find(window, cx)))
+            .on_action(cx.listener(|app, _: &FindNext, _, cx| app.step_match(true, cx)))
+            .on_action(cx.listener(|app, _: &FindPrevious, _, cx| app.step_match(false, cx)))
+            .on_action(cx.listener(|app, _: &CopyText, _, cx| app.copy(cx)))
+            .on_action(cx.listener(|app, _: &Dismiss, window, cx| app.dismiss(window, cx)))
             .child(bar)
             .child(div().flex_1().min_h_0().child(body))
             .child(look::drop_cover(w.drop, p));

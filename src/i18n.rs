@@ -19,6 +19,13 @@ pub struct Words {
     pub zoom_hint: &'static str,
     pub fit_width: &'static str,
     pub fit_page: &'static str,
+    pub find: &'static str,
+    pub find_hint: &'static str,
+    pub previous: &'static str,
+    pub next: &'static str,
+    pub no_match: &'static str,
+    pub no_text: &'static str,
+    pub dismiss_find: &'static str,
     pub unreadable: &'static str,
 }
 
@@ -40,6 +47,13 @@ const IT: Words = Words {
     zoom_hint: "Alterna larghezza (Ctrl+1) e pagina intera (Ctrl+2). Ctrl+0: 100%",
     fit_width: "Larghezza",
     fit_page: "Pagina",
+    find: "Cerca nel testo (Ctrl+F)",
+    find_hint: "Cerca",
+    previous: "Risultato precedente (Maiusc+Invio)",
+    next: "Risultato successivo (Invio)",
+    no_match: "Nessun risultato",
+    no_text: "Scansione senza testo",
+    dismiss_find: "Chiudi la ricerca (Esc)",
     unreadable: "Non riesco a leggere questo file come PDF.",
 };
 
@@ -61,6 +75,13 @@ const EN: Words = Words {
     zoom_hint: "Switch between fit width (Ctrl+1) and whole page (Ctrl+2). Ctrl+0: 100%",
     fit_width: "Width",
     fit_page: "Page",
+    find: "Find in the text (Ctrl+F)",
+    find_hint: "Find",
+    previous: "Previous match (Shift+Enter)",
+    next: "Next match (Enter)",
+    no_match: "No matches",
+    no_text: "A scan, with no text",
+    dismiss_find: "Close the search (Esc)",
     unreadable: "This file cannot be read as a PDF.",
 };
 

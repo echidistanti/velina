@@ -2,7 +2,7 @@
 
 use gpui_kit::RenderImage;
 use image::{Frame, RgbaImage};
-use pdfcraft_render::{OpenError, PageRenderer, RenderConfig, RenderRequest, inspect};
+use pdfcraft_render::{OpenError, PageRenderer, PageText, RenderConfig, RenderRequest, RequestKind, inspect};
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
@@ -22,6 +22,14 @@ struct Ask {
     width: u32,
 }
 
+/// Whose text to read: one page at once, or all of them when there is time.
+pub enum Want {
+    Page(usize),
+    All,
+}
+
+pub type Texts = async_channel::Receiver<(usize, Arc<PageText>)>;
+
 /// What comes back: no picture if the page was scrolled away, or could not be drawn.
 pub struct Drawn {
     pub page: usize,
@@ -36,6 +44,8 @@ pub struct Document {
     asks: mpsc::Sender<Ask>,
     /// The page the reader is on.
     focus: Arc<AtomicUsize>,
+    bytes: Arc<Vec<u8>>,
+    config: RenderConfig,
 }
 
 impl Document {
@@ -58,8 +68,9 @@ impl Document {
             password: password.map(Arc::from),
             ..Default::default()
         };
+        let (drawing, settings) = (bytes.clone(), config.clone());
         std::thread::spawn(move || {
-            let mut renderer = PageRenderer::new(bytes, config.on_screen());
+            let mut renderer = PageRenderer::new(drawing, settings.on_screen());
             let mut queue: Vec<Ask> = Vec::new();
             loop {
                 if queue.is_empty() {
@@ -91,7 +102,22 @@ impl Document {
                 }
             }
         });
-        Ok(Self { pages, asks, focus })
+        Ok(Self {
+            pages,
+            asks,
+            focus,
+            bytes,
+            config,
+        })
+    }
+
+    /// Starts a second thread that reads the text of the pages, not to hold up the drawing.
+    pub fn read_text(&self) -> (mpsc::Sender<Want>, Texts) {
+        let (wants, inbox) = mpsc::channel::<Want>();
+        let (out, texts) = async_channel::unbounded();
+        let (bytes, config, count) = (self.bytes.clone(), self.config.clone(), self.pages.len());
+        std::thread::spawn(move || read(bytes, config, count, &inbox, &out));
+        (wants, texts)
     }
 
     pub fn ask(&self, page: usize, width: u32) {
@@ -101,6 +127,71 @@ impl Document {
 
     pub fn look_at(&self, page: usize) {
         self.focus.store(page, Ordering::Relaxed);
+    }
+}
+
+/// Pages wanted now come first; then, if all were wanted, the others in order.
+fn read(
+    bytes: Arc<Vec<u8>>,
+    config: RenderConfig,
+    count: usize,
+    inbox: &mpsc::Receiver<Want>,
+    out: &async_channel::Sender<(usize, Arc<PageText>)>,
+) {
+    // Parsed only when the first page is wanted.
+    let mut renderer = None;
+    let mut sent = vec![false; count];
+    let mut now: Vec<usize> = Vec::new();
+    let mut sweep: Option<usize> = None;
+    loop {
+        if now.is_empty() && sweep.is_none() {
+            match inbox.recv() {
+                Ok(want) => take(want, &mut now, &mut sweep),
+                Err(_) => return,
+            }
+        }
+        loop {
+            match inbox.try_recv() {
+                Ok(want) => take(want, &mut now, &mut sweep),
+                Err(mpsc::TryRecvError::Empty) => break,
+                Err(mpsc::TryRecvError::Disconnected) => return,
+            }
+        }
+        let page = match now.pop() {
+            Some(page) => page,
+            None => match sweep {
+                Some(next) if next < count => {
+                    sweep = Some(next + 1);
+                    next
+                }
+                _ => {
+                    sweep = None;
+                    continue;
+                }
+            },
+        };
+        if sent.get(page) != Some(&false) {
+            continue;
+        }
+        sent[page] = true;
+        let renderer = renderer.get_or_insert_with(|| PageRenderer::new(bytes.clone(), config.clone()));
+        let answer = renderer.render(RenderRequest {
+            page,
+            kind: RequestKind::Text,
+            scale: 1.0,
+            ..Default::default()
+        });
+        // A page that cannot be read counts as one without text.
+        if out.send_blocking((page, answer.text.unwrap_or_default())).is_err() {
+            return;
+        }
+    }
+}
+
+fn take(want: Want, now: &mut Vec<usize>, sweep: &mut Option<usize>) {
+    match want {
+        Want::Page(page) => now.push(page),
+        Want::All => *sweep = Some(0),
     }
 }
 
@@ -138,6 +229,18 @@ mod tests {
         doc.ask(0, 400);
         let drawn = rx.recv_blocking().expect("an answer");
         assert!(drawn.picture.is_some() && !drawn.failed);
+    }
+
+    #[test]
+    fn the_text_of_every_page_is_read() {
+        let doc = Document::open(&file("sample.pdf"), None, async_channel::unbounded().0).expect("the sample opens");
+        let (wants, texts) = doc.read_text();
+        wants.send(Want::All).expect("the thread is there");
+        for expected in 0..3 {
+            let (page, text) = texts.recv_blocking().expect("a text");
+            assert_eq!(page, expected);
+            assert_eq!(text.find("velina - page").len(), 1);
+        }
     }
 
     #[test]

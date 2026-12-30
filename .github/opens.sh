@@ -18,9 +18,22 @@ xdotool search --onlyvisible --class velina
 colours=$(identify -format %k "$2/window.png"); echo "$colours colours"
 test "$colours" -gt 40
 
+# Finding, selecting, copying.
+app="$(realpath "$1")"; out="$2"
+xdotool windowactivate --sync "$(xdotool search --onlyvisible --class velina | head -1)" || true
+xdotool key ctrl+f; sleep 1; xdotool type --delay 80 "line 7"; sleep 4
+import -window root "$out/7-found.png"
+xdotool key Return; sleep 3
+import -window root "$out/8-next.png"
+xdotool key Escape; sleep 1; xdotool key Home; sleep 3
+xdotool mousemove 137 240 mousedown 1; sleep 0.5; xdotool mousemove 300 300; sleep 0.5; xdotool mousemove 480 364 mouseup 1; sleep 2
+import -window root "$out/9-selected.png"
+xdotool key ctrl+c; sleep 2
+copied="$(xclip -selection clipboard -o)"; echo "copied: $copied"
+grep -q "line 3" <<< "$copied"
+
 # What a reader does: the password, the zoom, closing, coming back. The pictures are to look at.
 xdotool key ctrl+q; wait $pid || true; sleep 2
-app="$(realpath "$1")"; out="$2"
 open_locked() {
   "$app" "$PWD/tests/data/locked.pdf" >> "$out/log.txt" 2>&1 & pid=$!
   sleep 12
