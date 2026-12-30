@@ -1,7 +1,7 @@
 //! How the window looks. The greys and the shapes are those of Bollino, Stiva, Pressa and RenameBot; the teal is Velina's.
 
 use gpui_kit::base::A11yDisabledExt as _;
-use gpui_kit::component::{Theme, ThemeMode, TitleBar, tooltip::Tooltip};
+use gpui_kit::component::{ActiveTheme as _, Theme, ThemeMode, TitleBar, tooltip::Tooltip};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, AnyView, App, Bounds, BoxShadow, ClickEvent, DefiniteLength, Div, ElementId, ExternalPaths, Global,
