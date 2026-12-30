@@ -1,5 +1,7 @@
 //! Where each file was left: page, height in the page and zoom. Never anything of its content, nor its password.
 
+use crate::app::Tab;
+use crate::spread::Spread;
 use crate::zoom::Zoom;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -15,6 +17,11 @@ pub struct Place {
     /// How far down the page, from 0 to 1.
     pub into: f32,
     pub zoom: Zoom,
+    #[serde(default)]
+    pub spread: Spread,
+    /// The column on the left, if it was open.
+    #[serde(default)]
+    pub side: Option<Tab>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -91,8 +98,16 @@ mod tests {
             page: 41,
             into: 0.5,
             zoom: Zoom::Percent(1.25),
+            spread: Spread::Cover,
+            side: Some(Tab::Index),
         };
         keep_in(home.path(), file, place.clone()).expect("written");
         assert_eq!(recall_in(home.path(), file), Some(place));
+    }
+
+    #[test]
+    fn a_place_written_before_the_column_is_still_read() {
+        let old: Place = serde_json::from_str(r#"{"page":2,"into":0.0,"zoom":"Width"}"#).expect("read");
+        assert_eq!((old.page, old.spread, old.side), (2, Spread::One, None));
     }
 }

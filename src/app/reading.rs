@@ -128,7 +128,7 @@ impl Velina {
         self.reading.search_page(page);
         // The first match may only now have come.
         if !self.reading.query.is_empty() && self.reading.current.is_none() {
-            let from = self.list.logical_scroll_top().item_ix;
+            let from = self.here();
             // Not before the pages from here on have been read: an earlier one would be jumped to.
             let read_up_to_it = (from..=page).all(|p| self.reading.texts.contains_key(&p));
             if page >= from && read_up_to_it && self.reading.matches.contains_key(&page) {
@@ -161,14 +161,14 @@ impl Velina {
         for page in 0..self.reading.count {
             self.reading.search_page(page);
         }
-        let from = self.list.logical_scroll_top().item_ix;
+        let from = self.here();
         self.reading.current = step(&self.reading.counts(), None, from, true);
         self.show_match();
         cx.notify();
     }
 
     pub(super) fn step_match(&mut self, forward: bool, cx: &mut Context<Self>) {
-        let from = self.list.logical_scroll_top().item_ix;
+        let from = self.here();
         self.reading.current = step(&self.reading.counts(), self.reading.current, from, forward);
         self.show_match();
         cx.notify();
@@ -182,7 +182,7 @@ impl Velina {
         let Some((page, i)) = self.reading.current else {
             return;
         };
-        let (Some(&(w, h)), Some(text), Some(found)) = (
+        let (Some(&(w, _)), Some(text), Some(found)) = (
             doc.pages.get(page),
             self.reading.texts.get(&page),
             self.reading.matches.get(&page).and_then(|m| m.get(i)),
@@ -192,15 +192,18 @@ impl Velina {
         let Some(&[x0, y0, x1, _]) = text.line_rects(found.clone()).first() else {
             return;
         };
-        let scale = f32::from(self.size(w, h).0) / w;
+        let scale = f32::from(self.size(page).0) / w;
+        // The page on the left of this one, if any, comes before it.
+        let row = self.rows.of(page);
+        let before = (self.rows.pages(row).start..page).fold(0.0, |sum, ix| sum + f32::from(self.size(ix).0));
         let (room_w, room_h) = (self.laid.0, self.laid.1);
         let down = (px(GAP + y0 * scale) - room_h * 0.33).max(px(0.0));
         self.list.scroll_to(ListOffset {
-            item_ix: page,
+            item_ix: row,
             offset_in_item: down,
         });
         if self.max_pan > px(0.0) {
-            let middle = px(MARGIN + (x0 + x1) * 0.5 * scale);
+            let middle = px(MARGIN + before + (x0 + x1) * 0.5 * scale);
             self.pan = (middle - room_w * 0.5).max(px(0.0)).min(self.max_pan);
         }
     }
@@ -286,23 +289,30 @@ impl Velina {
         marks
     }
 
-    /// Where a page on screen is, worked out as `page` lays it out.
-    fn sheet(&self, ix: usize, (w, h): (f32, f32)) -> Option<Bounds<Pixels>> {
-        let row = self.list.bounds_for_item(ix)?;
-        let (width, height) = self.size(w, h);
-        let centred = row.left() + (row.size.width - width) * 0.5;
-        let at = if self.presenting.is_some() {
-            point(centred, row.top() + (row.size.height - height) * 0.5)
+    /// Where the pages of a row on screen are, worked out as `row` lays them out.
+    fn sheets(&self, row: usize) -> Option<Vec<(usize, Bounds<Pixels>)>> {
+        let room = self.list.bounds_for_item(row)?;
+        let sizes: Vec<_> = self.rows.pages(row).map(|ix| (ix, self.size(ix))).collect();
+        let width = sizes.iter().fold(px(0.0), |sum, (_, size)| sum + size.0);
+        let height = sizes.first()?.1.1;
+        let centred = room.left() + (room.size.width - width) * 0.5;
+        let (mut left, top) = if self.presenting.is_some() {
+            (centred, room.top() + (room.size.height - height) * 0.5)
         } else {
             let spare = width + px(2.0 * MARGIN) - self.laid.0;
             let left = if spare > px(0.0) {
-                row.left() + (px(MARGIN) - self.pan.min(spare))
+                room.left() + (px(MARGIN) - self.pan.min(spare))
             } else {
                 centred
             };
-            point(left, row.top() + px(GAP))
+            (left, room.top() + px(GAP))
         };
-        Some(Bounds::new(at, gpui_kit::size(width, height)))
+        let mut out = Vec::new();
+        for (ix, (w, h)) in sizes {
+            out.push((ix, Bounds::new(point(left, top), gpui_kit::size(w, h))));
+            left += w;
+        }
+        Some(out)
     }
 
     /// The page and letter under a point of the window: the nearest letter of the nearest page on screen.
@@ -310,13 +320,18 @@ impl Velina {
         let State::Open(doc) = &self.state else {
             return None;
         };
-        let view = self.list.viewport_bounds();
-        let away = |b: &Bounds<Pixels>| f32::from((b.top() - at.y).max(at.y - b.bottom()).max(px(0.0)));
-        let (page, bounds) = (self.list.logical_scroll_top().item_ix..doc.pages.len())
-            .map_while(|ix| Some((ix, self.sheet(ix, doc.pages[ix])?)))
-            .take_while(|(_, b)| b.top() < view.bottom())
+        let bottom = self.list.viewport_bounds().bottom();
+        let away = |b: &Bounds<Pixels>| {
+            let x = f32::from((b.left() - at.x).max(at.x - b.right()).max(px(0.0)));
+            let y = f32::from((b.top() - at.y).max(at.y - b.bottom()).max(px(0.0)));
+            x + y
+        };
+        let (page, bounds) = (self.list.logical_scroll_top().item_ix..self.rows.count())
+            .map_while(|row| self.sheets(row))
+            .take_while(|row| row.first().is_some_and(|(_, b)| b.top() < bottom))
+            .flatten()
             .min_by(|a, b| away(&a.1).total_cmp(&away(&b.1)))?;
-        let scale = f32::from(bounds.size.width) / doc.pages[page].0;
+        let scale = f32::from(bounds.size.width) / doc.pages.get(page)?.0;
         let x = f32::from(at.x - bounds.left()) / scale;
         let y = f32::from(at.y - bounds.top()) / scale;
         Some((page, self.reading.texts.get(&page)?.nearest(x, y)?))

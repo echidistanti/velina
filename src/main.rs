@@ -4,7 +4,9 @@ mod document;
 mod i18n;
 mod look;
 mod memory;
+mod outline;
 mod selection;
+mod spread;
 mod zoom;
 
 use gpui_kit::prelude::*;

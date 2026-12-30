@@ -43,6 +43,19 @@ import -window root "$out/13-next-page.png"
 xdotool key Escape; sleep 5
 import -window root "$out/14-back.png"
 
+# The column, first on the bookmarks and then on the small pages; two pages side by side, also full screen.
+xdotool key F9; sleep 4
+import -window root "$out/15-index.png"
+xdotool mousemove 75 118 click 1; sleep 5
+import -window root "$out/16-thumbnails.png"
+xdotool key ctrl+3; sleep 1; xdotool key End; sleep 5
+import -window root "$out/17-two-pages.png"
+xdotool key ctrl+4; sleep 1; xdotool key F9; sleep 1; xdotool key Home; sleep 5
+import -window root "$out/18-no-cover.png"
+xdotool key F11; sleep 3; xdotool key F11; sleep 5
+import -window root "$out/19-two-alone.png"
+xdotool key Escape; sleep 4
+
 # What a reader does: the password, the zoom, closing, coming back. The pictures are to look at.
 xdotool key ctrl+q; wait $pid || true; sleep 2
 open_locked() {

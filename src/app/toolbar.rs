@@ -2,6 +2,7 @@
 
 use super::{State, Velina};
 use crate::look::{self, Pal, icon, press, text, u};
+use crate::spread::Spread;
 use crate::zoom::Zoom;
 use gpui_kit::component::h_flex;
 use gpui_kit::component::input::Input;
@@ -28,7 +29,7 @@ impl Velina {
             return row.into_any_element();
         };
         let pages = doc.pages.len();
-        let here = (self.list.logical_scroll_top().item_ix + 1).min(pages);
+        let here = (self.here() + 1).min(pages);
         // The field follows the reading, unless one is writing in it.
         if !Focusable::focus_handle(self.page_field.read(cx), cx).is_focused(window) {
             let number = here.to_string();
@@ -46,56 +47,85 @@ impl Velina {
             .bg(p.field)
             .text_size(u(13.0));
         let percent: SharedString = format!("{:.0}%", self.scale_now() * 100.0).into();
-        row.child(line())
-            .child(self.tool(
-                "previous-page",
-                "previous",
-                w.previous_page,
-                false,
-                p,
-                cx,
-                |app, _, cx| app.turn_page(false, cx),
-            ))
-            .child(div().w(u(44.0)).flex_shrink_0().child(Styled::h(field, u(28.0))))
-            .child(text(format!("/ {pages}"), 13.0, p.muted).px(u(4.0)).flex_shrink_0())
-            .child(self.tool("next-page", "next", w.next_page, false, p, cx, |app, _, cx| {
-                app.turn_page(true, cx)
-            }))
-            .child(line())
-            .child(
-                self.tool("zoom-out", "zoom-out", w.zoom_out, false, p, cx, |app, _, cx| {
-                    app.zoom_step(false, cx)
-                }),
-            )
-            .child(self.percent(percent, p, cx))
-            .child(self.tool("zoom-in", "zoom-in", w.zoom_in, false, p, cx, |app, _, cx| {
-                app.zoom_step(true, cx)
-            }))
-            // In a narrow window the keys do these.
-            .when(wide >= px(720.0), |row| {
-                row.child(line())
-                    .child(self.tool(
-                        "fit-width",
-                        "fit-width",
-                        w.fit_width,
-                        self.zoom == Zoom::Width,
+        row.child(
+            self.tool("side", "side", w.side, self.side.is_some(), p, cx, |app, _, cx| {
+                app.toggle_side(cx)
+            }),
+        )
+        .child(line())
+        .child(self.tool(
+            "previous-page",
+            "previous",
+            w.previous_page,
+            false,
+            p,
+            cx,
+            |app, _, cx| app.turn_page(false, cx),
+        ))
+        .child(div().w(u(44.0)).flex_shrink_0().child(Styled::h(field, u(28.0))))
+        .child(text(format!("/ {pages}"), 13.0, p.muted).px(u(4.0)).flex_shrink_0())
+        .child(self.tool("next-page", "next", w.next_page, false, p, cx, |app, _, cx| {
+            app.turn_page(true, cx)
+        }))
+        .child(line())
+        .child(
+            self.tool("zoom-out", "zoom-out", w.zoom_out, false, p, cx, |app, _, cx| {
+                app.zoom_step(false, cx)
+            }),
+        )
+        .child(self.percent(percent, p, cx))
+        .child(self.tool("zoom-in", "zoom-in", w.zoom_in, false, p, cx, |app, _, cx| {
+            app.zoom_step(true, cx)
+        }))
+        // In a narrow window the keys do these.
+        .when(wide >= px(760.0), |row| {
+            row.child(line())
+                .child(self.tool(
+                    "fit-width",
+                    "fit-width",
+                    w.fit_width,
+                    self.zoom == Zoom::Width,
+                    p,
+                    cx,
+                    |app, _, cx| app.set_zoom(Zoom::Width, cx),
+                ))
+                .child(self.tool(
+                    "fit-page",
+                    "fit-page",
+                    w.fit_page,
+                    self.zoom == Zoom::Page,
+                    p,
+                    cx,
+                    |app, _, cx| app.set_zoom(Zoom::Page, cx),
+                ))
+        })
+        .when(wide >= px(860.0), |row| {
+            row.child(line())
+                .child(self.tool(
+                    "two-pages",
+                    "two-pages",
+                    w.two_pages,
+                    self.spread != Spread::One,
+                    p,
+                    cx,
+                    |app, _, cx| app.toggle_spread(cx),
+                ))
+                // Which page starts the pairs matters only with pairs.
+                .when(self.spread != Spread::One, |row| {
+                    row.child(self.tool(
+                        "cover",
+                        "cover",
+                        w.cover,
+                        self.spread == Spread::Cover,
                         p,
                         cx,
-                        |app, _, cx| app.set_zoom(Zoom::Width, cx),
+                        |app, _, cx| app.toggle_cover(cx),
                     ))
-                    .child(self.tool(
-                        "fit-page",
-                        "fit-page",
-                        w.fit_page,
-                        self.zoom == Zoom::Page,
-                        p,
-                        cx,
-                        |app, _, cx| app.set_zoom(Zoom::Page, cx),
-                    ))
-            })
-            .child(div().flex_1().min_w(u(8.0)))
-            .child(self.find_box(wide >= px(620.0), p, cx))
-            .into_any_element()
+                })
+        })
+        .child(div().flex_1().min_w(u(8.0)))
+        .child(self.find_box(wide >= px(620.0), p, cx))
+        .into_any_element()
     }
 
     /// A button with an icon alone, named by its tip.

@@ -28,6 +28,15 @@ pub struct Words {
     pub previous_page: &'static str,
     pub next_page: &'static str,
     pub actual_size: &'static str,
+    pub side: &'static str,
+    pub two_pages: &'static str,
+    pub cover: &'static str,
+    pub thumbnails: &'static str,
+    pub index: &'static str,
+    pub no_index: &'static str,
+    pub fold: &'static str,
+    pub unfold: &'static str,
+    pub page_name: &'static str,
     pub unreadable: &'static str,
 }
 
@@ -58,6 +67,15 @@ const IT: Words = Words {
     previous_page: "Pagina precedente",
     next_page: "Pagina successiva",
     actual_size: "Dimensione reale (Ctrl+0)",
+    side: "Miniature e indice (F9)",
+    two_pages: "Due pagine affiancate (Ctrl+3)",
+    cover: "Copertina da sola (Ctrl+4)",
+    thumbnails: "Miniature",
+    index: "Indice",
+    no_index: "Questo PDF non ha un indice.",
+    fold: "Chiudi il capitolo",
+    unfold: "Apri il capitolo",
+    page_name: "Pagina",
     unreadable: "Non riesco a leggere questo file come PDF.",
 };
 
@@ -88,6 +106,15 @@ const EN: Words = Words {
     previous_page: "Previous page",
     next_page: "Next page",
     actual_size: "Actual size (Ctrl+0)",
+    side: "Thumbnails and contents (F9)",
+    two_pages: "Two pages side by side (Ctrl+3)",
+    cover: "Cover on its own (Ctrl+4)",
+    thumbnails: "Thumbnails",
+    index: "Contents",
+    no_index: "This PDF has no table of contents.",
+    fold: "Close the chapter",
+    unfold: "Open the chapter",
+    page_name: "Page",
     unreadable: "This file cannot be read as a PDF.",
 };
 

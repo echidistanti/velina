@@ -1,12 +1,14 @@
 //! The window: one bar at the top and the pages under it, one after the other.
 
 mod reading;
+mod side;
 mod toolbar;
 
 use crate::document::{Document, Drawn, WIDEST, near};
 use crate::i18n::{Words, words};
 use crate::look::{self, Caption, Pal, caption_button, pal, press, text, u};
 use crate::memory::{self, Place};
+use crate::spread::{Rows, Spread};
 use crate::zoom::{Zoom, page_size};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{TitleBar, h_flex, v_flex};
@@ -16,6 +18,7 @@ use gpui_kit::{
     PathPromptOptions, Pixels, RenderImage, Role, ScrollEvent, SharedString, Subscription, Window, div, img, list, px,
 };
 use pdfcraft_render::OpenError;
+pub use side::Tab;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -40,6 +43,9 @@ gpui_kit::actions!(
         ActualSize,
         FitWidth,
         FitPage,
+        TwoPages,
+        CoverAlone,
+        SidePanel,
         Find,
         FindNext,
         FindPrevious,
@@ -77,6 +83,9 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-0", ActualSize, here),
         KeyBinding::new("ctrl-1", FitWidth, here),
         KeyBinding::new("ctrl-2", FitPage, here),
+        KeyBinding::new("ctrl-3", TwoPages, here),
+        KeyBinding::new("ctrl-4", CoverAlone, here),
+        KeyBinding::new("f9", SidePanel, here),
         KeyBinding::new("ctrl-f", Find, here),
         KeyBinding::new("f3", FindNext, here),
         KeyBinding::new("shift-f3", FindPrevious, here),
@@ -107,7 +116,13 @@ pub struct Velina {
     focus: FocusHandle,
     state: State,
     name: Option<SharedString>,
+    /// One item of the list to each row of pages.
     list: ListState,
+    rows: Rows,
+    spread: Spread,
+    /// The column on the left, if it is open.
+    side: Option<Tab>,
+    column: side::Side,
     pages: HashMap<usize, Page>,
     /// The room for the pages, and the zoom, as last laid out.
     laid: (Pixels, Pixels, Zoom),
@@ -179,6 +194,10 @@ impl Velina {
             state: State::Empty,
             name: None,
             list: ListState::new(0, ListAlignment::Top, px(600.0)),
+            rows: Rows::default(),
+            spread: Spread::One,
+            side: None,
+            column: side::Side::default(),
             pages: HashMap::new(),
             laid: (px(0.0), px(0.0), Zoom::Width),
             zoom: Zoom::Width,
@@ -208,6 +227,8 @@ impl Velina {
         self.restore = memory::recall(&path);
         self.saved = self.restore.clone();
         self.zoom = self.restore.as_ref().map_or(Zoom::Width, |place| place.zoom);
+        self.spread = self.restore.as_ref().map_or(Spread::One, |place| place.spread);
+        self.side = self.restore.as_ref().and_then(|place| place.side);
         self.laid = (px(0.0), px(0.0), self.zoom);
         self.path = Some(path.clone());
         self.start(path, None, window, cx);
@@ -240,6 +261,7 @@ impl Velina {
         self.reading.clear(window, cx);
         self.goto = None;
         self.list.reset(0);
+        self.rows = Rows::default();
         let name: SharedString = path
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
@@ -260,10 +282,12 @@ impl Velina {
                 }
                 match opened {
                     Ok(doc) => {
-                        app.list.reset(doc.pages.len());
+                        app.rows = Rows::new(&doc.pages, app.spread);
+                        app.list.reset(app.rows.count());
                         // Laid out again, now that there are pages to measure.
                         app.laid.0 = px(0.0);
                         app.read_text(&doc, turn, cx);
+                        app.new_side(&doc, turn, window, cx);
                         app.state = State::Open(doc);
                     }
                     Err(e @ (OpenError::NeedsPassword | OpenError::WrongPassword)) => {
@@ -343,20 +367,44 @@ impl Velina {
         }
     }
 
-    fn page(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    /// One row of the list: a page, or two side by side.
+    fn row(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let pages = self.rows.pages(row);
+        let width = self.row_width(row);
+        let spare = width + px(2.0 * MARGIN) - self.laid.0;
+        let sheets: Vec<AnyElement> = pages.filter_map(|ix| self.page(ix, window, cx)).collect();
+        let sheets = div().flex().flex_shrink_0().shadow_md().children(sheets);
+        if self.presenting.is_some() {
+            // One row to a screen.
+            return div()
+                .w_full()
+                .h(self.laid.1)
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(sheets)
+                .into_any_element();
+        }
+        let row = div().w_full().flex().overflow_hidden().pt(px(GAP));
+        if spare > px(0.0) {
+            let shift = px(MARGIN) - self.pan.min(spare);
+            row.child(sheets.ml(shift)).into_any_element()
+        } else {
+            row.justify_center().child(sheets).into_any_element()
+        }
+    }
+
+    fn page(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let p = pal(cx);
         let State::Open(doc) = &self.state else {
-            return div().into_any_element();
+            return None;
         };
-        let Some(&(w, h)) = doc.pages.get(ix) else {
-            return div().into_any_element();
-        };
-        let (width, height) = self.size(w, h);
+        let &(w, _) = doc.pages.get(ix)?;
+        let (width, height) = self.size(ix);
         let wanted = ((f32::from(width) * window.scale_factor()).round().max(1.0) as u32).min(WIDEST);
-        let room = self.laid.0;
-        let spare = width + px(2.0 * MARGIN) - room;
         self.reading.want(ix);
         let marks = self.marks(ix, f32::from(width) / w, cx);
+        let second = self.rows.pages(self.rows.of(ix)).start != ix;
         let page = self.pages.entry(ix).or_default();
         let have = page.picture.as_ref().map(|(at, _)| *at);
         if have != Some(wanted) && page.asked != Some(wanted) && page.failed != Some(wanted) {
@@ -365,52 +413,53 @@ impl Velina {
         }
         let sheet = div()
             .relative()
+            .flex_shrink_0()
             .cursor_text()
             .w(width)
             .h(height)
             .bg(gpui_kit::white())
-            .shadow_md()
             .when_some(page.picture.as_ref(), |s, (_, picture)| {
                 s.child(img(picture.clone()).size_full())
             })
             .children(marks)
+            // The fold between two pages, faint enough not to cut a drawing that crosses it.
+            .when(second, |s| {
+                let fold = gpui_kit::black().opacity(0.12);
+                s.child(div().absolute().top_0().left_0().w(px(1.0)).h_full().bg(fold))
+            })
             .when(page.failed == Some(wanted), |s| {
                 s.flex().items_center().justify_center().child(text("⚠", 32.0, p.warn))
             });
-        if self.presenting.is_some() {
-            // One page to a screen.
-            return div()
-                .w_full()
-                .h(self.laid.1)
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(sheet)
-                .into_any_element();
-        }
-        let row = div().w_full().flex().overflow_hidden().pt(px(GAP));
-        if spare > px(0.0) {
-            let shift = px(MARGIN) - self.pan.min(spare);
-            row.child(sheet.flex_shrink_0().ml(shift)).into_any_element()
-        } else {
-            row.justify_center().child(sheet).into_any_element()
-        }
+        Some(sheet.into_any_element())
     }
 
-    /// The size on screen of a page that many points wide and high.
-    fn size(&self, w: f32, h: f32) -> (Pixels, Pixels) {
+    /// The size on screen of a page.
+    fn size(&self, page: usize) -> (Pixels, Pixels) {
+        let State::Open(doc) = &self.state else {
+            return (px(0.0), px(0.0));
+        };
         let (room_w, room_h, zoom) = self.laid;
         let (margin, gap) = if self.presenting.is_some() {
             (0.0, 0.0)
         } else {
             (MARGIN, GAP)
         };
-        let (width, height) = page_size(
+        let (_, height) = page_size(
             zoom,
-            (w, h),
+            self.rows.extent(self.rows.of(page), &doc.pages),
             (f32::from(room_w) - 2.0 * margin, f32::from(room_h) - 2.0 * gap),
         );
-        (px(width), px(height))
+        let shape = doc.pages.get(page).map_or(1.0, |&(w, h)| w / h);
+        (px(height * shape), px(height))
+    }
+
+    fn row_width(&self, row: usize) -> Pixels {
+        self.rows.pages(row).fold(px(0.0), |sum, ix| sum + self.size(ix).0)
+    }
+
+    /// The page being read: the first of the row at the top.
+    fn here(&self) -> usize {
+        self.rows.pages(self.list.logical_scroll_top().item_ix).start
     }
 
     /// Lays the pages out again if the window or the zoom changed, keeping the reader's place.
@@ -420,7 +469,7 @@ impl Velina {
         let room_w = if known.width > px(0.0) {
             known.width
         } else {
-            window.viewport_size().width - px(look::SHADOW)
+            window.viewport_size().width - px(look::SHADOW + self.side.map_or(0.0, |_| side::WIDTH))
         };
         let room_h = if known.height > px(0.0) {
             known.height
@@ -441,14 +490,9 @@ impl Velina {
         let zoomed = self.laid.2 != self.zoom || self.laid.0 == px(0.0);
         self.laid = now;
         self.list.remeasure();
-        let widest = match &self.state {
-            State::Open(doc) => doc
-                .pages
-                .iter()
-                .map(|&(w, h)| self.size(w, h).0)
-                .fold(px(0.0), |a, b| a.max(b)),
-            _ => px(0.0),
-        };
+        let widest = (0..self.rows.count())
+            .map(|row| self.row_width(row))
+            .fold(px(0.0), |a, b| a.max(b));
         self.max_pan = (widest + px(2.0 * MARGIN) - room_w).max(px(0.0));
         self.pan = if zoomed || self.pan > self.max_pan {
             self.max_pan * 0.5
@@ -462,9 +506,45 @@ impl Velina {
         let State::Open(doc) = &self.state else {
             return 1.0;
         };
-        doc.pages
-            .get(self.list.logical_scroll_top().item_ix)
-            .map_or(1.0, |&(w, h)| f32::from(self.size(w, h).0) / (w * 96.0 / 72.0))
+        let here = self.here();
+        let (_, tall) = self.rows.extent(self.rows.of(here), &doc.pages);
+        f32::from(self.size(here).1) / (tall * 96.0 / 72.0)
+    }
+
+    fn toggle_spread(&mut self, cx: &mut Context<Self>) {
+        // Books and comics start with a cover: that is how they pair unless told otherwise.
+        self.set_spread(
+            if self.spread == Spread::One {
+                Spread::Cover
+            } else {
+                Spread::One
+            },
+            cx,
+        );
+    }
+
+    fn toggle_cover(&mut self, cx: &mut Context<Self>) {
+        self.set_spread(
+            if self.spread == Spread::Cover {
+                Spread::Two
+            } else {
+                Spread::Cover
+            },
+            cx,
+        );
+    }
+
+    fn set_spread(&mut self, spread: Spread, cx: &mut Context<Self>) {
+        let here = self.here();
+        let State::Open(doc) = &self.state else {
+            return;
+        };
+        self.spread = spread;
+        self.rows = Rows::new(&doc.pages, spread);
+        self.list.reset(self.rows.count());
+        self.goto = Some(here);
+        self.laid.0 = px(0.0);
+        cx.notify();
     }
 
     fn set_zoom(&mut self, zoom: Zoom, cx: &mut Context<Self>) {
@@ -506,21 +586,23 @@ impl Velina {
     }
 
     fn place(&self) -> Option<Place> {
-        let State::Open(doc) = &self.state else {
+        if !matches!(self.state, State::Open(_)) {
             return None;
-        };
+        }
         let top = self.list.logical_scroll_top();
-        let &(w, h) = doc.pages.get(top.item_ix)?;
-        let tall = f32::from(self.size(w, h).1) + GAP;
+        let page = self.here();
+        let tall = f32::from(self.size(page).1) + GAP;
         // A presentation is a passing way of looking: its zoom is not remembered.
         let into = match self.presenting {
             Some(_) => 0.0,
             None => (f32::from(top.offset_in_item) / tall).clamp(0.0, 1.0),
         };
         Some(Place {
-            page: top.item_ix,
+            page,
             into,
             zoom: self.presenting.unwrap_or(self.zoom),
+            spread: self.spread,
+            side: self.side,
         })
     }
 
@@ -542,22 +624,20 @@ impl Velina {
 
     /// Scrolls to where the file was left, and later writes down where the reader goes.
     fn follow(&mut self, cx: &mut Context<Self>) {
-        let State::Open(doc) = &self.state else {
+        if !matches!(self.state, State::Open(_)) {
             return;
-        };
+        }
         if let Some(place) = self.restore.take() {
-            let ix = place.page.min(doc.pages.len().saturating_sub(1));
-            if let Some(&(w, h)) = doc.pages.get(ix) {
-                let tall = self.size(w, h).1 + px(GAP);
-                self.list.scroll_to(ListOffset {
-                    item_ix: ix,
-                    offset_in_item: tall * place.into,
-                });
-            }
+            let row = self.rows.of(place.page);
+            let tall = self.size(place.page).1 + px(GAP);
+            self.list.scroll_to(ListOffset {
+                item_ix: row,
+                offset_in_item: tall * place.into,
+            });
         }
         if let Some(page) = self.goto.take() {
             self.list.scroll_to(ListOffset {
-                item_ix: page,
+                item_ix: self.rows.of(page),
                 offset_in_item: px(0.0),
             });
         }
@@ -588,16 +668,13 @@ impl Velina {
     }
 
     fn turn_page(&mut self, forward: bool, cx: &mut Context<Self>) {
-        let State::Open(doc) = &self.state else {
-            return;
-        };
-        let here = self.list.logical_scroll_top().item_ix;
+        let row = self.rows.of(self.here());
         let next = if forward {
-            (here + 1).min(doc.pages.len().saturating_sub(1))
+            (row + 1).min(self.rows.count().saturating_sub(1))
         } else {
-            here.saturating_sub(1)
+            row.saturating_sub(1)
         };
-        self.jump(next, cx);
+        self.jump(self.rows.pages(next).start, cx);
     }
 
     /// F11: full screen, then full screen with the page alone, then back to the window.
@@ -608,7 +685,7 @@ impl Velina {
         } else if window.is_fullscreen() && matches!(self.state, State::Open(_)) {
             self.presenting = Some(self.zoom);
             self.zoom = Zoom::Page;
-            self.goto = Some(self.list.logical_scroll_top().item_ix);
+            self.goto = Some(self.here());
             self.focus.focus(window, cx);
         } else {
             window.toggle_fullscreen();
@@ -619,7 +696,7 @@ impl Velina {
     fn stop_presenting(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(zoom) = self.presenting.take() {
             self.zoom = zoom;
-            self.goto = Some(self.list.logical_scroll_top().item_ix);
+            self.goto = Some(self.here());
             self.focus.focus(window, cx);
             cx.notify();
         }
@@ -630,10 +707,19 @@ impl Velina {
         cx.notify();
     }
 
-    fn jump(&mut self, item_ix: usize, cx: &mut Context<Self>) {
+    fn jump(&mut self, page: usize, cx: &mut Context<Self>) {
         self.list.scroll_to(ListOffset {
-            item_ix,
+            item_ix: self.rows.of(page),
             offset_in_item: px(0.0),
+        });
+        cx.notify();
+    }
+
+    /// To a point of a page: how far down it, from 0 to 1.
+    fn jump_into(&mut self, page: usize, down: f32, cx: &mut Context<Self>) {
+        self.list.scroll_to(ListOffset {
+            item_ix: self.rows.of(page),
+            offset_in_item: self.size(page).1 * down,
         });
         cx.notify();
     }
@@ -750,12 +836,12 @@ impl Render for Velina {
         self.follow(cx);
         let body = match &self.state {
             State::Open(doc) => {
-                let here = self.list.logical_scroll_top().item_ix;
+                let here = self.here();
                 doc.look_at(here);
                 self.forget_far(here, window, cx);
                 let app = cx.entity();
                 let pages = list(self.list.clone(), move |ix, window, cx| {
-                    app.update(cx, |app, cx| app.page(ix, window, cx))
+                    app.update(cx, |app, cx| app.row(ix, window, cx))
                 })
                 .size_full();
                 let ears = self.ears(cx);
@@ -782,6 +868,7 @@ impl Render for Velina {
             let title = self.bar(window, cx).into_any_element();
             [title, self.toolbar(window, cx)]
         });
+        let column = self.side(p, cx);
         let height = look::line_height(cx);
         let root = div()
             .id("window")
@@ -873,13 +960,31 @@ impl Render for Velina {
                     app.set_zoom(Zoom::Page, cx);
                 }
             }))
+            .on_action(cx.listener(|app, _: &TwoPages, _, cx| app.toggle_spread(cx)))
+            .on_action(cx.listener(|app, _: &CoverAlone, _, cx| {
+                if app.spread != Spread::One {
+                    app.toggle_cover(cx);
+                }
+            }))
+            .on_action(cx.listener(|app, _: &SidePanel, _, cx| {
+                if app.presenting.is_none() {
+                    app.toggle_side(cx);
+                }
+            }))
             .on_action(cx.listener(|app, _: &Find, window, cx| app.open_find(window, cx)))
             .on_action(cx.listener(|app, _: &FindNext, _, cx| app.step_match(true, cx)))
             .on_action(cx.listener(|app, _: &FindPrevious, _, cx| app.step_match(false, cx)))
             .on_action(cx.listener(|app, _: &CopyText, _, cx| app.copy(cx)))
             .on_action(cx.listener(|app, _: &Dismiss, window, cx| app.dismiss(window, cx)))
             .children(bars.into_iter().flatten())
-            .child(div().flex_1().min_h_0().child(body))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .children(column)
+                    .child(div().flex_1().min_w_0().h_full().child(body)),
+            )
             .child(look::drop_cover(w.drop, p));
         let app = cx.entity().downgrade();
         look::drop_zone(root, move |paths, window, cx| {

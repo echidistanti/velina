@@ -1,0 +1,380 @@
+//! The column on the left: the pages in small, or the index of the PDF.
+
+use super::{State, Velina};
+use crate::document::{Document, Thumb};
+use crate::look::{self, Pal, icon, press, text, u};
+use crate::outline;
+use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    AnyElement, Context, FontWeight, MouseButton, RenderImage, Role, ScrollStrategy, SharedString,
+    UniformListScrollHandle, Window, div, img, uniform_list,
+};
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
+use std::ops::Range;
+use std::sync::{Arc, mpsc};
+
+pub const WIDTH: f32 = 220.0;
+/// The room for a page in small.
+const BOX: (f32, f32) = (140.0, 168.0);
+/// The pictures kept before and after the ones in view.
+const KEPT: usize = 40;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum Tab {
+    Pages,
+    Index,
+}
+
+enum Small {
+    Asked,
+    Failed,
+    Drawn(Arc<RenderImage>),
+}
+
+#[derive(Default)]
+pub struct Side {
+    wants: Option<mpsc::Sender<(usize, f32)>>,
+    small: HashMap<usize, Small>,
+    /// The entries of the index whose own entries show.
+    open: HashSet<usize>,
+    pages: UniformListScrollHandle,
+    index: UniformListScrollHandle,
+    /// The tab last looked at, to open again on that.
+    last: Option<Tab>,
+    /// Where the lists were last brought to: only when the reader moves on do they follow.
+    page_seen: Option<usize>,
+    entry_seen: Option<usize>,
+}
+
+impl Velina {
+    /// Forgets the old file, and starts on this one.
+    pub(super) fn new_side(&mut self, doc: &Document, turn: u64, window: &mut Window, cx: &mut Context<Self>) {
+        for (_, small) in self.column.small.drain() {
+            if let Small::Drawn(picture) = small {
+                cx.drop_image(picture, Some(window));
+            }
+        }
+        let (wants, thumbs) = doc.draw_thumbs();
+        self.column = Side {
+            wants: Some(wants),
+            open: (0..doc.outline.len()).filter(|&ix| doc.outline[ix].open).collect(),
+            last: self.side,
+            ..Default::default()
+        };
+        cx.spawn(async move |this, cx| {
+            while let Ok((page, thumb)) = thumbs.recv().await {
+                let going = this.update(cx, |app, cx| {
+                    if app.turn == turn {
+                        match thumb {
+                            Thumb::Drawn(picture) => app.column.small.insert(page, Small::Drawn(picture)),
+                            Thumb::Failed => app.column.small.insert(page, Small::Failed),
+                            // Asked again if it comes back in view.
+                            Thumb::Skipped => app.column.small.remove(&page),
+                        };
+                        cx.notify();
+                    }
+                    app.turn == turn
+                });
+                if !matches!(going, Ok(true)) {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Opens the column on the tab last used, or else on the index if there is one; or closes it.
+    pub(super) fn toggle_side(&mut self, cx: &mut Context<Self>) {
+        let State::Open(doc) = &self.state else {
+            return;
+        };
+        let first = if doc.outline.is_empty() { Tab::Pages } else { Tab::Index };
+        let tab = self.column.last.unwrap_or(first);
+        self.show_side(self.side.is_none().then_some(tab), cx);
+    }
+
+    fn show_side(&mut self, tab: Option<Tab>, cx: &mut Context<Self>) {
+        self.side = tab;
+        self.column.last = tab.or(self.column.last);
+        self.column.page_seen = None;
+        self.column.entry_seen = None;
+        cx.notify();
+    }
+
+    pub(super) fn side(&mut self, p: Pal, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let tab = self.side?;
+        if self.presenting.is_some() || !matches!(self.state, State::Open(_)) {
+            return None;
+        }
+        let w = self.words;
+        let body = match tab {
+            Tab::Pages => self.pages_list(cx),
+            Tab::Index => self.index_list(p, cx),
+        };
+        let tabs = h_flex()
+            .flex_shrink_0()
+            .p(u(8.0))
+            .gap(u(4.0))
+            .child(self.tab("tab-pages", Tab::Pages, w.thumbnails, p, cx))
+            .child(self.tab("tab-index", Tab::Index, w.index, p, cx));
+        Some(
+            v_flex()
+                .w(u(WIDTH))
+                .h_full()
+                .flex_shrink_0()
+                .bg(p.panel)
+                .border_r_1()
+                .border_color(p.line)
+                .child(tabs)
+                .child(div().flex_1().min_h_0().w_full().child(body))
+                .into_any_element(),
+        )
+    }
+
+    fn tab(&self, id: &'static str, tab: Tab, name: &'static str, p: Pal, cx: &mut Context<Self>) -> AnyElement {
+        let on = self.side == Some(tab);
+        let app = cx.entity().downgrade();
+        press(
+            look::control(id, Role::Tab, name, true, p)
+                .flex_1()
+                .h(u(28.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(u(6.0))
+                .when(on, |s| s.bg(p.dim))
+                .when(!on, |s| s.hover(move |s| s.bg(p.hover)))
+                .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+                .child(text(name, 13.0, if on { p.accent } else { p.text })),
+            true,
+            None,
+            move |_, _, cx| {
+                // Nothing to do if the window is already gone.
+                let _ = app.update(cx, |app, cx| app.show_side(Some(tab), cx));
+            },
+        )
+    }
+
+    fn pages_list(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let State::Open(doc) = &self.state else {
+            return div().into_any_element();
+        };
+        let count = doc.pages.len();
+        let here = self.here();
+        if self.column.page_seen.replace(here) != Some(here) {
+            self.column.pages.scroll_to_item(here, ScrollStrategy::Nearest);
+        }
+        let app = cx.entity();
+        uniform_list("pages", count, move |range, window, cx| {
+            app.update(cx, |app, cx| app.small_pages(range, window, cx))
+        })
+        .track_scroll(&self.column.pages)
+        .size_full()
+        .into_any_element()
+    }
+
+    fn small_pages(&mut self, range: Range<usize>, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let p = look::pal(cx);
+        self.column.small.retain(|&ix, small| {
+            let kept = ix + KEPT >= range.start && ix < range.end + KEPT;
+            if !kept && let Small::Drawn(picture) = small {
+                cx.drop_image(picture.clone(), Some(window));
+            }
+            // One asked for is waited for, not to ask twice.
+            kept || matches!(small, Small::Asked)
+        });
+        let shown = self.rows.pages(self.list.logical_scroll_top().item_ix);
+        range
+            .filter_map(|ix| self.small_page(ix, shown.contains(&ix), p, window, cx))
+            .collect()
+    }
+
+    fn small_page(
+        &mut self,
+        ix: usize,
+        on: bool,
+        p: Pal,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let State::Open(doc) = &self.state else {
+            return None;
+        };
+        let &(w, h) = doc.pages.get(ix)?;
+        let fit = (BOX.0 / w).min(BOX.1 / h);
+        if !self.column.small.contains_key(&ix)
+            && let Some(wants) = &self.column.wants
+        {
+            // With the thread gone the pages stay white, and can still be pressed.
+            let _ = wants.send((ix, fit * window.scale_factor()));
+            self.column.small.insert(ix, Small::Asked);
+        }
+        let picture = match self.column.small.get(&ix) {
+            Some(Small::Drawn(picture)) => Some(picture.clone()),
+            _ => None,
+        };
+        let failed = matches!(self.column.small.get(&ix), Some(Small::Failed));
+        let sheet = div()
+            .w(u(w * fit))
+            .h(u(h * fit))
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(gpui_kit::white())
+            .map(|s| if on { s.shadow(look::ring(p)) } else { s.shadow_sm() })
+            .when_some(picture, |s, picture| s.child(img(picture).size_full()))
+            .when(failed, |s| s.child(text("⚠", 20.0, p.warn)));
+        let number = text((ix + 1).to_string(), 12.0, if on { p.accent } else { p.muted })
+            .when(on, |s| s.font_weight(FontWeight::SEMIBOLD));
+        let app = cx.entity().downgrade();
+        let name: SharedString = format!("{} {}", self.words.page_name, ix + 1).into();
+        Some(press(
+            look::control(("small", ix), Role::Button, name, true, p)
+                .w_full()
+                .h(u(BOX.1 + 36.0))
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_end()
+                .gap(u(6.0))
+                .pb(u(6.0))
+                .hover(move |s| s.bg(p.hover))
+                .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+                .child(sheet)
+                .child(number),
+            true,
+            None,
+            move |_, _, cx| {
+                let _ = app.update(cx, |app, cx| {
+                    // Pressed in the column, the page is in view there already.
+                    app.column.page_seen = Some(app.rows.pages(app.rows.of(ix)).start);
+                    app.jump(ix, cx);
+                });
+            },
+        ))
+    }
+
+    fn index_list(&mut self, p: Pal, cx: &mut Context<Self>) -> AnyElement {
+        let place = self.place();
+        let State::Open(doc) = &self.state else {
+            return div().into_any_element();
+        };
+        if doc.outline.is_empty() {
+            return div()
+                .p(u(16.0))
+                .child(text(self.words.no_index, 13.0, p.muted))
+                .into_any_element();
+        }
+        let shown = outline::shown(&doc.outline, &self.column.open);
+        // Under a closed entry, that one stands for it.
+        let current = place
+            .and_then(|at| outline::current(&doc.outline, at.page, at.into + 0.02))
+            .and_then(|ix| shown.iter().copied().take_while(|&s| s <= ix).last());
+        if self.column.entry_seen != current {
+            self.column.entry_seen = current;
+            if let Some(row) = current.and_then(|c| shown.iter().position(|&s| s == c)) {
+                self.column.index.scroll_to_item(row, ScrollStrategy::Nearest);
+            }
+        }
+        let app = cx.entity();
+        uniform_list("index", shown.len(), move |range, _, cx| {
+            app.update(cx, |app, cx| {
+                let rows = shown.get(range).unwrap_or_default();
+                rows.iter()
+                    .filter_map(|&ix| app.entry(ix, current == Some(ix), cx))
+                    .collect()
+            })
+        })
+        .track_scroll(&self.column.index)
+        .size_full()
+        .into_any_element()
+    }
+
+    fn entry(&self, ix: usize, on: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let p = look::pal(cx);
+        let State::Open(doc) = &self.state else {
+            return None;
+        };
+        let entry = doc.outline.get(ix)?;
+        let title: SharedString = entry.title.clone().into();
+        let open = self.column.open.contains(&ix);
+        let app = cx.entity().downgrade();
+        let fold = if entry.parent {
+            let w = self.words;
+            let name = if open { w.fold } else { w.unfold };
+            let app = app.clone();
+            press(
+                look::control(("fold", ix), Role::Button, name, true, p)
+                    .size(u(20.0))
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(u(4.0))
+                    .hover(move |s| s.bg(p.pressed))
+                    .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+                    .child(icon(if open { "down" } else { "next" }, 14.0, p.muted)),
+                true,
+                None,
+                move |_, _, cx| {
+                    // Not the entry under it too.
+                    cx.stop_propagation();
+                    let _ = app.update(cx, |app, cx| {
+                        if !app.column.open.remove(&ix) {
+                            app.column.open.insert(ix);
+                        }
+                        cx.notify();
+                    });
+                },
+            )
+        } else {
+            div().size(u(20.0)).flex_shrink_0().into_any_element()
+        };
+        let to = entry.to;
+        // Past some levels a title would have no room left.
+        let indent = entry.depth.min(6) as f32 * 14.0;
+        Some(
+            div()
+                .w_full()
+                .h(u(28.0))
+                .px(u(6.0))
+                .child(press(
+                    look::control(("entry", ix), Role::Button, title.clone(), to.is_some(), p)
+                        .w_full()
+                        .h(u(28.0))
+                        .pl(u(indent))
+                        .pr(u(8.0))
+                        .gap(u(2.0))
+                        .flex()
+                        .items_center()
+                        .rounded(u(6.0))
+                        .when(on, |s| s.bg(p.dim))
+                        .when(!on && to.is_some(), |s| s.hover(move |s| s.bg(p.hover)))
+                        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+                        .child(fold)
+                        .child(
+                            text(title.clone(), 13.0, if on { p.accent } else { p.text })
+                                .flex_1()
+                                .min_w_0()
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_ellipsis(),
+                        )
+                        .when_some(to, |s, (page, _)| {
+                            s.child(text((page + 1).to_string(), 12.0, p.muted).flex_shrink_0().pl(u(6.0)))
+                        }),
+                    to.is_some(),
+                    // The whole title, which the column may cut.
+                    Some(title),
+                    move |_, _, cx| {
+                        if let Some((page, down)) = to {
+                            let _ = app.update(cx, |app, cx| app.jump_into(page, down, cx));
+                        }
+                    },
+                ))
+                .into_any_element(),
+        )
+    }
+}
