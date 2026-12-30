@@ -3,6 +3,8 @@ mod assets;
 mod document;
 mod i18n;
 mod look;
+mod memory;
+mod zoom;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Decorations, px, size};

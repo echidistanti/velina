@@ -7,12 +7,16 @@ pub struct Assets;
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
-        if path == "velina/open.svg" {
-            return Ok(Some(Cow::Borrowed(
-                include_bytes!("../assets/icons/open.svg").as_slice(),
-            )));
+        let ours: Option<&'static [u8]> = match path {
+            "velina/open.svg" => Some(include_bytes!("../assets/icons/open.svg")),
+            "velina/zoom-in.svg" => Some(include_bytes!("../assets/icons/zoom-in.svg")),
+            "velina/zoom-out.svg" => Some(include_bytes!("../assets/icons/zoom-out.svg")),
+            _ => None,
+        };
+        match ours {
+            Some(bytes) => Ok(Some(Cow::Borrowed(bytes))),
+            None => gpui_kit::assets::Assets.load(path),
         }
-        gpui_kit::assets::Assets.load(path)
     }
 
     fn list(&self, path: &str) -> Result<Vec<SharedString>> {

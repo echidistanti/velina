@@ -7,8 +7,14 @@ use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
 
-/// Pages farther than this from the one on screen are not drawn, and their pictures are let go.
-pub const NEAR: usize = 6;
+/// A picture is never asked wider than this: beyond, it is stretched.
+pub const WIDEST: u32 = 4000;
+
+/// Pages farther than this from the one on screen are not drawn, and their pictures are let go. Fewer when the
+/// pictures are big, not to fill the memory.
+pub fn near(width: u32) -> usize {
+    if width > 2500 { 2 } else { 6 }
+}
 
 /// A page asked for, so many pixels wide.
 struct Ask {
@@ -34,9 +40,9 @@ pub struct Document {
 
 impl Document {
     /// Reads the file and starts its thread. Slow on big files: not for the thread of the window.
-    pub fn open(path: &Path, drawn: async_channel::Sender<Drawn>) -> Result<Self, OpenError> {
+    pub fn open(path: &Path, password: Option<&str>, drawn: async_channel::Sender<Drawn>) -> Result<Self, OpenError> {
         let bytes = Arc::new(std::fs::read(path).map_err(|e| OpenError::Invalid(e.to_string()))?);
-        let info = inspect(bytes.clone(), None)?;
+        let info = inspect(bytes.clone(), password)?;
         let pages: Vec<(f32, f32)> = info
             .pages
             .iter()
@@ -47,9 +53,13 @@ impl Document {
         }
         let (asks, inbox) = mpsc::channel::<Ask>();
         let focus = Arc::new(AtomicUsize::new(0));
-        let (sizes, near) = (pages.clone(), focus.clone());
+        let (sizes, reader) = (pages.clone(), focus.clone());
+        let config = RenderConfig {
+            password: password.map(Arc::from),
+            ..Default::default()
+        };
         std::thread::spawn(move || {
-            let mut renderer = PageRenderer::new(bytes, RenderConfig::default().on_screen());
+            let mut renderer = PageRenderer::new(bytes, config.on_screen());
             let mut queue: Vec<Ask> = Vec::new();
             loop {
                 if queue.is_empty() {
@@ -60,7 +70,7 @@ impl Document {
                 }
                 queue.extend(inbox.try_iter());
                 // The nearest to the reader first.
-                let here = near.load(Ordering::Relaxed);
+                let here = reader.load(Ordering::Relaxed);
                 queue.sort_by_key(|a| std::cmp::Reverse(a.page.abs_diff(here)));
                 let Some(Ask { page, width }) = queue.pop() else {
                     continue;
@@ -71,7 +81,7 @@ impl Document {
                     picture: None,
                     failed: false,
                 };
-                if page.abs_diff(here) <= NEAR {
+                if page.abs_diff(here) <= near(width) {
                     let scale = width as f32 / sizes.get(page).map_or(1.0, |s| s.0);
                     answer.picture = draw(&mut renderer, page, scale);
                     answer.failed = answer.picture.is_none();
@@ -116,14 +126,25 @@ fn draw(renderer: &mut PageRenderer, page: usize, scale: f32) -> Option<Arc<Rend
 mod tests {
     use super::*;
 
+    fn file(name: &str) -> std::path::PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data").join(name)
+    }
+
     #[test]
     fn the_sample_opens_and_its_first_page_is_drawn() {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/sample.pdf");
         let (tx, rx) = async_channel::unbounded();
-        let doc = Document::open(&path, tx).expect("the sample opens");
+        let doc = Document::open(&file("sample.pdf"), None, tx).expect("the sample opens");
         assert_eq!(doc.pages.len(), 3);
         doc.ask(0, 400);
         let drawn = rx.recv_blocking().expect("an answer");
         assert!(drawn.picture.is_some() && !drawn.failed);
+    }
+
+    #[test]
+    fn a_locked_file_wants_its_password() {
+        let open = |password| Document::open(&file("locked.pdf"), password, async_channel::unbounded().0).err();
+        assert!(matches!(open(None), Some(OpenError::NeedsPassword)));
+        assert!(matches!(open(Some("wrong")), Some(OpenError::WrongPassword)));
+        assert!(open(Some("velina prova")).is_none());
     }
 }

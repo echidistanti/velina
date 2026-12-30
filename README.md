@@ -4,14 +4,16 @@ Un lettore PDF che fa solo il lettore. Rust e [GPUI](https://www.gpui.rs), per L
 
 ## A che punto è
 
-In sviluppo. Oggi apre un PDF e lo scorre in continuo, adattato alla larghezza della finestra.
+In sviluppo. Oggi apre un PDF (anche protetto da password), lo scorre in continuo, lo ingrandisce e ricorda dove
+l'hai lasciato. La password non viene mai salvata.
 
-Da fare: password, ricerca, selezione e copia, indice e miniature, zoom e vista a doppia pagina,
-memoria della posizione, filtro serale, link, ricarica automatica.
+Da fare: ricerca, selezione e copia, indice e miniature, file recenti, vista a doppia pagina,
+filtro serale, link, ricarica automatica.
 
 ## Tasti
 
-Ctrl+O apre, Pag↑/Pag↓ e Spazio sfogliano, Home/Fine vanno all'inizio e alla fine, F11 schermo intero, Ctrl+Q esce.
+Ctrl+O apre, Pag↑/Pag↓ e Spazio sfogliano, Home/Fine vanno all'inizio e alla fine, F11 schermo intero, Ctrl+Q esce. Ctrl+più e Ctrl+meno (o Ctrl+rotella) ingrandiscono e
+rimpiccioliscono, Ctrl+0 torna al 100%, Ctrl+1 adatta alla larghezza, Ctrl+2 alla pagina intera.
 
 ## Licenza
 
