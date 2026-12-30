@@ -23,7 +23,7 @@ Da fare: link, ricarica automatica, "Apri con…".
 Ctrl+O apre, Pag↑/Pag↓ e Spazio sfogliano, Home/Fine vanno all'inizio e alla fine, F11 schermo intero, un secondo F11 la sola pagina (per presentazioni; Esc esce), Ctrl+Q esce. Ctrl+più e Ctrl+meno (o Ctrl+rotella) ingrandiscono e
 rimpiccioliscono, Ctrl+0 torna al 100%, Ctrl+1 adatta alla larghezza, Ctrl+2 alla pagina intera,
 Ctrl+3 affianca due pagine e Ctrl+4 lascia da sola la copertina. F9 apre la colonna con miniature e indice.
-F5 avvia la presentazione, Ctrl+5 cambia la luce della pagina, Alt+← e Alt+→ vanno avanti e indietro tra i salti.
+F5 avvia la presentazione, Ctrl+5 cambia la luce della pagina, Alt+← e Alt+→ vanno indietro e avanti tra i salti.
 Ctrl+F cerca (Invio e Maiusc+Invio, o F3, per i risultati), Ctrl+C copia, doppio clic seleziona la
 parola e triplo la riga, Esc chiude la ricerca.
 

@@ -84,8 +84,9 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("end", Last, pages),
         KeyBinding::new("left", PanLeft, pages),
         KeyBinding::new("right", PanRight, pages),
-        KeyBinding::new("ctrl-+", ZoomIn, here),
+        // The menu writes the last one.
         KeyBinding::new("ctrl-=", ZoomIn, here),
+        KeyBinding::new("ctrl-+", ZoomIn, here),
         KeyBinding::new("ctrl--", ZoomOut, here),
         KeyBinding::new("ctrl-0", ActualSize, here),
         KeyBinding::new("ctrl-1", FitWidth, here),

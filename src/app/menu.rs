@@ -61,6 +61,8 @@ impl Velina {
             .ghost()
             .w(u(28.0))
             .h(u(28.0))
+            // The library leaves room for words, and the icon would be squeezed.
+            .p_0()
             .flex_shrink_0()
             .child(icon("more", 18.0, p.text))
             .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, window, cx| {
