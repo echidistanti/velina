@@ -42,7 +42,7 @@ gpui_kit::actions!(
         Find,
         FindNext,
         FindPrevious,
-        Copy,
+        CopyText,
         Dismiss
     ]
 );
