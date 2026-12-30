@@ -29,7 +29,7 @@ impl Velina {
             return row.into_any_element();
         };
         let pages = doc.pages.len();
-        let here = (self.here() + 1).min(pages);
+        let here = (self.page_seen() + 1).min(pages);
         // The field follows the reading, unless one is writing in it.
         if !Focusable::focus_handle(self.page_field.read(cx), cx).is_focused(window) {
             let number = here.to_string();

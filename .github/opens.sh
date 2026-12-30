@@ -94,13 +94,15 @@ convert -size 2000x3000 xc:gray +noise Random -quality 98 "$comic/noise.jpg"
 ls -l "$comic"/*.cb?
 comic() { "$app" "$1" >> "$out/log.txt" 2>&1 & pid=$!; sleep "$2"; xdotool windowactivate --sync "$(xdotool search --onlyvisible --class velina | head -1)" || true; }
 comic "$comic/big.cbz" 10
-grep -E "^(VmHWM|VmRSS)" "/proc/$(pgrep -n -x velina)/status" || true
-grep -E "^(rchar|read_bytes)" "/proc/$(pgrep -n -x velina)/io" || true
+big=$(ps -eo pid,args --sort=-rss | grep -m1 "[b]ig.cbz" | awk '{print $1}')
+grep -E "^(VmHWM|VmRSS)" "/proc/$big/status" || true
+grep -E "^rchar" "/proc/$big/io" || true
 import -window root "$out/20-cbz.png"
 xdotool key ctrl+2; sleep 1; xdotool key ctrl+3; sleep 1; xdotool key F9; sleep 1
 for n in 1 2 3; do xdotool key Next; sleep 0.5; done; sleep 5
 import -window root "$out/21-cbz-two.png"
 xdotool key End; sleep 5
+grep -E "^(VmHWM|VmRSS)" "/proc/$big/status" || true
 import -window root "$out/22-cbz-end.png"
 xdotool key ctrl+q; wait $pid || true
 comic "$comic/solid.cbr" 10

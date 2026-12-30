@@ -162,7 +162,7 @@ impl Velina {
             return div().into_any_element();
         };
         let count = doc.pages.len();
-        let here = self.here();
+        let here = self.page_seen();
         if self.column.page_seen.replace(here) != Some(here) {
             self.column.pages.scroll_to_item(here, ScrollStrategy::Nearest);
         }
@@ -177,15 +177,18 @@ impl Velina {
 
     fn small_pages(&mut self, range: Range<usize>, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let p = look::pal(cx);
+        // The list also asks for the first page alone, each time, to know how tall they are: that says nothing of what is
+        // in view. And so the first page is always kept, not to draw it again and again.
+        let in_view = range != (0..1);
         self.column.small.retain(|&ix, small| {
-            let kept = ix + KEPT >= range.start && ix < range.end + KEPT;
+            let kept = !in_view || ix == 0 || ix + KEPT >= range.start && ix < range.end + KEPT;
             if !kept && let Small::Drawn(picture) = small {
                 cx.drop_image(picture.clone(), Some(window));
             }
             // One asked for is waited for, not to ask twice.
             kept || matches!(small, Small::Asked)
         });
-        let shown = self.rows.pages(self.list.logical_scroll_top().item_ix);
+        let shown = self.rows.pages(self.row_seen());
         range
             .filter_map(|ix| self.small_page(ix, shown.contains(&ix), p, window, cx))
             .collect()

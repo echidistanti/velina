@@ -516,7 +516,22 @@ impl Velina {
         self.rows.pages(row).fold(px(0.0), |sum, ix| sum + self.size(ix).0)
     }
 
-    /// The page being read: the first of the row at the top.
+    /// The row one is looking at: the one a third of the way down, as the one at the top may be nearly gone.
+    fn row_seen(&self) -> usize {
+        let top = self.list.logical_scroll_top().item_ix;
+        let view = self.list.viewport_bounds();
+        let line = view.top() + view.size.height * 0.33;
+        (top..self.rows.count())
+            .map_while(|row| Some((row, self.list.bounds_for_item(row)?)))
+            .find(|(_, bounds)| bounds.bottom() > line)
+            .map_or(top, |(row, _)| row)
+    }
+
+    fn page_seen(&self) -> usize {
+        self.rows.pages(self.row_seen()).start
+    }
+
+    /// The first page of the row at the top, where the place is kept.
     fn here(&self) -> usize {
         self.rows.pages(self.list.logical_scroll_top().item_ix).start
     }
@@ -728,7 +743,7 @@ impl Velina {
     }
 
     fn turn_page(&mut self, forward: bool, cx: &mut Context<Self>) {
-        let row = self.rows.of(self.here());
+        let row = self.row_seen();
         let next = if forward {
             (row + 1).min(self.rows.count().saturating_sub(1))
         } else {
