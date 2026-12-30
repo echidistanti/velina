@@ -538,7 +538,10 @@ impl Velina {
         };
         let pages = doc.fill(ix, &value).map_err(|why| match why {
             Refusal::Number { comma } => w.form_number.replace('#', if comma { "12,50" } else { "12.50" }).into(),
-            Refusal::Like(like) => w.form_like.replace('#', &like).into(),
+            Refusal::Like(like) => {
+                let like = like.replace('d', w.form_day).replace('y', w.form_year);
+                w.form_like.replace('#', &like).into()
+            }
             Refusal::Between(Some(min), Some(max)) => {
                 let limits = w.form_between.replace('#', &min.to_string());
                 limits.replace('@', &max.to_string()).into()
@@ -601,6 +604,12 @@ impl Velina {
             let size = size_of(field, spot, scale);
             let here = f.at == Some(ix);
             if let Some(editor) = f.editor.as_ref().filter(|_| here) {
+                // On a page turned on its side the field stands up, but one types lying down.
+                let (wide, tall) = (x1 - x0, y1 - y0);
+                let upright = tall > wide * 1.5 && matches!(editor, Editor::Line(_));
+                let (wide, tall) = if upright { (tall, wide) } else { (wide, tall) };
+                let sheet = doc.pages.get(page).map_or(px(0.0), |&(w, _)| px(w * scale));
+                let left = if upright { x0.min(sheet - wide).max(px(0.0)) } else { x0 };
                 let field = match editor {
                     Editor::Line(state) => {
                         let input = Input::new(state)
@@ -609,7 +618,7 @@ impl Velina {
                             .px(px(3.0))
                             .py(px(0.0))
                             .text_size(size);
-                        Styled::h(input, y1 - y0).into_any_element()
+                        Styled::h(input, tall).into_any_element()
                     }
                     Editor::Lines(state) => {
                         let input = Textarea::new(state)
@@ -618,7 +627,7 @@ impl Velina {
                             .px(px(3.0))
                             .py(px(2.0))
                             .text_size(size);
-                        Styled::h(input, y1 - y0).into_any_element()
+                        Styled::h(input, tall).into_any_element()
                     }
                 };
                 let error = f.error.clone().map(|why| {
@@ -633,10 +642,15 @@ impl Velina {
                         .shadow_md()
                         .child(text(why, 13.0, p.warn).whitespace_nowrap());
                     let under = anchored().snap_to_window_with_margin(px(8.0)).child(said);
-                    div().absolute().left_0().top(y1 - y0).child(deferred(under))
+                    div().absolute().left_0().top(tall).child(deferred(under))
                 });
                 out.push(
-                    at(div())
+                    div()
+                        .absolute()
+                        .left(left)
+                        .top(y0)
+                        .w(wide)
+                        .h(tall)
                         .key_context("Field")
                         .cursor_text()
                         .bg(p.field)
