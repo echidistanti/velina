@@ -27,11 +27,10 @@ fn file_name(path: &Path) -> SharedString {
 
 /// Changes the settings in every window, and writes them down.
 pub(super) fn set(change: impl FnOnce(&mut Settings), cx: &mut App) {
-    let mut settings = *cx.global::<Settings>();
-    change(&mut settings);
-    if let Err(e) = memory::keep_settings(settings) {
+    let settings = memory::change_settings(change).unwrap_or_else(|(settings, e)| {
         eprintln!("Velina: cannot remember the settings: {e}");
-    }
+        settings
+    });
     cx.set_global(settings);
     look::apply(look::system_dark(cx), settings.text as f32 / 100.0, cx);
     cx.refresh_windows();
@@ -126,18 +125,11 @@ impl Velina {
     pub(super) fn empty(&self, trouble: Option<SharedString>, p: Pal, cx: &mut Context<Self>) -> AnyElement {
         let w = self.words;
         let app = cx.entity().downgrade();
-        let open = press(
-            look::control("empty-open", Role::Button, bare(w.open), true, p)
-                .h(u(34.0))
-                .px(u(18.0))
-                .flex()
-                .items_center()
-                .rounded_full()
-                .bg(p.fill)
-                .hover(move |s| s.bg(p.fill_hover))
-                .child(text(bare(w.open), 14.0, gpui_kit::white())),
-            true,
+        let open = look::primary(
+            "empty-open",
+            bare(w.open),
             Some(w.open.into()),
+            p,
             move |_, window, cx| {
                 let _ = app.update(cx, |app, cx| app.choose(window, cx));
             },

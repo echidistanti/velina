@@ -389,12 +389,13 @@ fn read(
                 Err(mpsc::TryRecvError::Disconnected) => return,
             }
         }
-        let page = match now.pop() {
-            Some(page) => page,
+        // One wanted by name is read again even if it was before: whoever asks no longer has it whole.
+        let (page, again) = match now.pop() {
+            Some(page) => (page, true),
             None => match sweep {
                 Some(next) if next < count => {
                     sweep = Some(next + 1);
-                    next
+                    (next, false)
                 }
                 _ => {
                     sweep = None;
@@ -402,10 +403,10 @@ fn read(
                 }
             },
         };
-        if sent.get(page) != Some(&false) {
-            continue;
+        match sent.get_mut(page) {
+            Some(sent) if again || !*sent => *sent = true,
+            _ => continue,
         }
-        sent[page] = true;
         let renderer = renderer.get_or_insert_with(|| PageRenderer::new(bytes.clone(), config.clone()));
         let answer = renderer.render(RenderRequest {
             page,
@@ -473,6 +474,10 @@ mod tests {
             assert_eq!(page, expected);
             assert_eq!(text.find("velina - page").len(), 1);
         }
+        // Not again with all the others, but yes by its name.
+        wants.send(Want::All).expect("the thread is there");
+        wants.send(Want::Page(1)).expect("the thread is there");
+        assert_eq!(texts.recv_blocking().expect("a text").0, 1);
     }
 
     #[test]

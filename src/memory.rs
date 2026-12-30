@@ -6,6 +6,7 @@ use crate::tone::Tone;
 use crate::zoom::Zoom;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -33,14 +34,31 @@ pub fn settings() -> Settings {
     folder().map_or_else(Settings::default, |f| settings_in(&f))
 }
 
-pub fn keep_settings(settings: Settings) -> std::io::Result<()> {
-    match folder() {
-        Some(folder) => {
-            std::fs::create_dir_all(&folder)?;
-            write(&folder, "settings", &serde_json::to_vec(&settings)?)
-        }
-        None => Ok(()),
-    }
+/// Changes the settings as they are on the disk now: another Velina may have changed others since. Where they cannot be
+/// written, they come back with the reason.
+pub fn change_settings(change: impl FnOnce(&mut Settings)) -> Result<Settings, (Settings, std::io::Error)> {
+    let Some(folder) = folder() else {
+        let mut settings = Settings::default();
+        change(&mut settings);
+        return Ok(settings);
+    };
+    let _alone = alone(&folder);
+    let mut settings = settings_in(&folder);
+    change(&mut settings);
+    serde_json::to_vec(&settings)
+        .map_err(std::io::Error::from)
+        .and_then(|bytes| write(&folder, "settings", &bytes))
+        .map(|()| settings)
+        .map_err(|e| (settings, e))
+}
+
+/// Keeps the other Velinas from writing until it is dropped: each file opened from the desktop is a program of its own.
+/// Where the disk has no such thing, one goes on without.
+fn alone(folder: &Path) -> Option<File> {
+    std::fs::create_dir_all(folder).ok()?;
+    let file = File::create(folder.join("lock")).ok()?;
+    file.lock().ok()?;
+    Some(file)
 }
 
 fn settings_in(folder: &Path) -> Settings {
@@ -129,7 +147,7 @@ fn recall_in(folder: &Path, path: &Path) -> Option<Place> {
 }
 
 fn keep_in(folder: &Path, path: &Path, place: Place) -> std::io::Result<()> {
-    std::fs::create_dir_all(folder)?;
+    let _alone = alone(folder);
     let mut all = read(folder);
     let seen = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
     all.insert(key(path), Entry { place, seen });
@@ -186,6 +204,27 @@ mod tests {
         let found = recent_in(home.path());
         assert_eq!(found.len(), 1);
         assert!(found[0].ends_with("there.pdf"));
+    }
+
+    #[test]
+    fn many_at_once_lose_nothing() {
+        let home = tempfile::tempdir().expect("a folder");
+        std::thread::scope(|s| {
+            for n in 0..20 {
+                let home = home.path();
+                s.spawn(move || {
+                    let place = Place {
+                        page: n,
+                        into: 0.0,
+                        zoom: Zoom::Width,
+                        spread: Spread::One,
+                        side: None,
+                    };
+                    keep_in(home, Path::new(&format!("/nowhere/{n}.pdf")), place).expect("kept");
+                });
+            }
+        });
+        assert_eq!(read(home.path()).len(), 20);
     }
 
     #[test]

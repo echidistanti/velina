@@ -356,6 +356,26 @@ pub fn press(
         .into_any_element()
 }
 
+/// The one button to press on a window that has nothing else to do.
+pub fn primary(
+    id: &'static str,
+    name: &'static str,
+    hint: Option<SharedString>,
+    p: Pal,
+    on_press: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    let el = control(id, Role::Button, name, true, p)
+        .h(u(34.0))
+        .px(u(18.0))
+        .flex()
+        .items_center()
+        .rounded_full()
+        .bg(p.fill)
+        .hover(move |s| s.bg(p.fill_hover))
+        .child(text(name, 14.0, white()));
+    press(el, true, hint, on_press)
+}
+
 pub fn tip(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
     let text: SharedString = text.into();
     move |window, cx| Tooltip::new(text.clone()).build(window, cx)

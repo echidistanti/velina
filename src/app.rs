@@ -199,9 +199,7 @@ impl Velina {
             }),
             // Ctrl+Q ends the program without closing the windows first.
             cx.on_app_quit(|app, _| {
-                app.remember();
-                // Lets go of the file, and with it of what was unpacked.
-                app.state = State::Empty;
+                app.finish();
                 async {}
             }),
         ];
@@ -226,10 +224,7 @@ impl Velina {
         let weak = cx.entity().downgrade();
         window.on_window_should_close(cx, move |_, cx| {
             // Nothing to remember if the view is already gone.
-            let _ = weak.update(cx, |app, _| {
-                app.remember();
-                app.state = State::Empty;
-            });
+            let _ = weak.update(cx, |app, _| app.finish());
             true
         });
         let mut this = Self {
@@ -275,6 +270,13 @@ impl Velina {
             this.load(path, window, cx);
         }
         this
+    }
+
+    /// The last thing before the window goes, however it does: writes down the place, and lets go of the file and of what
+    /// was unpacked of it.
+    fn finish(&mut self) {
+        self.remember();
+        self.state = State::Empty;
     }
 
     fn load(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
@@ -902,6 +904,7 @@ impl Velina {
                 .whitespace_nowrap()
                 .text_ellipsis(),
         );
+        let app = cx.entity().downgrade();
         let buttons = h_flex()
             .h_full()
             .child(caption_button(
@@ -919,7 +922,11 @@ impl Velina {
                 Caption::Close,
                 w.close.into(),
                 p,
-                |window, _| window.remove_window(),
+                move |window, cx| {
+                    // Closed like this, the window does not ask first as when the desktop closes it.
+                    let _ = app.update(cx, |app, _| app.finish());
+                    window.remove_window();
+                },
             ));
         TitleBar::new()
             .window_controls(false)
@@ -948,22 +955,9 @@ impl Velina {
             .rounded(px(8.0))
             .bg(p.field)
             .text_size(u(13.5));
-        let unlock = press(
-            look::control("unlock", Role::Button, w.unlock, true, p)
-                .h(u(34.0))
-                .px(u(18.0))
-                .flex()
-                .items_center()
-                .rounded_full()
-                .bg(p.fill)
-                .hover(move |s| s.bg(p.fill_hover))
-                .child(text(w.unlock, 14.0, gpui_kit::white())),
-            true,
-            None,
-            move |_, window, cx| {
-                let _ = app.update(cx, |app, cx| app.unlock(window, cx));
-            },
-        );
+        let unlock = look::primary("unlock", w.unlock, None, p, move |_, window, cx| {
+            let _ = app.update(cx, |app, cx| app.unlock(window, cx));
+        });
         div()
             .size_full()
             .flex()
@@ -1009,6 +1003,7 @@ impl Render for Velina {
             State::Open(doc) => {
                 let here = self.here();
                 doc.look_at(here);
+                self.reading.keep_near(here);
                 self.forget_far(here, window, cx);
                 let app = cx.entity();
                 let pages = list(self.list.clone(), move |ix, window, cx| {

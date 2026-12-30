@@ -9,6 +9,7 @@ use rar_rs::{ArchiveReader, CancelToken, ExtractErrorPolicy, ExtractOptions};
 use std::cmp::Ordering;
 use std::fs::File;
 use std::io::{self, BufReader, Cursor, Read, Write};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering as Order};
@@ -21,6 +22,8 @@ pub const TALLEST: f32 = 8000.0;
 const START: u64 = 64 * 1024;
 /// A picture bigger than this, unpacked, is not one.
 const BIGGEST: u64 = 512 * 1024 * 1024;
+/// Nor is it a comic if there is more than this to unpack: it goes where temporary files are, often in memory.
+const HEAVIEST: u64 = 4 * 1024 * 1024 * 1024;
 
 /// The kinds of picture that count as pages. One that cannot be drawn is still shown, as a page with a warning, not
 /// to have pages missing in silence.
@@ -113,6 +116,10 @@ fn natural(a: &str, b: &str) -> Ordering {
 impl Comic {
     /// None if the file is not an archive, and so may be a PDF.
     pub fn open(path: &Path) -> Result<Option<Self>, String> {
+        catch_unwind(|| Self::list(path)).unwrap_or_else(|_| Err("the archive cannot be read".into()))
+    }
+
+    fn list(path: &Path) -> Result<Option<Self>, String> {
         let words = |e: &dyn std::fmt::Display| e.to_string();
         let Some(kind) = kind(path).map_err(|e| words(&e))? else {
             return Ok(None);
@@ -179,6 +186,7 @@ impl Unpacked {
         let (stop, done) = (CancelToken::new(), Arc::new(AtomicBool::new(false)));
         let options = ExtractOptions::new()
             .max_unpacked_bytes(Some(BIGGEST))
+            .max_total_unpacked_bytes(Some(HEAVIEST))
             .error_policy(ExtractErrorPolicy::Collect)
             .with_cancel(stop.clone());
         let (into, over) = (folder.clone(), done.clone());
@@ -190,8 +198,10 @@ impl Unpacked {
                 reader.extract_ids_with(&ids, &into, options)
             };
             // The pages left out are looked for in the archive itself, and there they fail one by one.
-            if let Err(e) = unpack() {
-                eprintln!("Velina: unpacking stopped: {e}");
+            match catch_unwind(AssertUnwindSafe(unpack)) {
+                Ok(Ok(_)) => {}
+                Ok(Err(e)) => eprintln!("Velina: unpacking stopped: {e}"),
+                Err(_) => eprintln!("Velina: unpacking broke"),
             }
             over.store(true, Order::Release);
         });
@@ -273,6 +283,16 @@ impl Shelf {
             .is_none_or(|u| u.file(page).is_some() || u.done.load(Order::Acquire))
     }
 
+    /// What is in a comic comes from anywhere, and what unpacks and draws it may break on it. Then only that page is
+    /// lost, and not the thread with all the others.
+    fn guarded<T>(&mut self, work: impl FnOnce(&mut Self) -> Option<T>) -> Option<T> {
+        catch_unwind(AssertUnwindSafe(|| work(self))).unwrap_or_else(|_| {
+            // Whatever state they were left in.
+            (self.zip, self.rar) = (None, None);
+            None
+        })
+    }
+
     /// The bytes of a page, or only the first ones.
     fn read(&mut self, page: usize, most: Option<u64>) -> Option<Vec<u8>> {
         let most_or_all = most.unwrap_or(BIGGEST);
@@ -310,12 +330,12 @@ impl Shelf {
 
     /// The width and height of a page, in pixels.
     pub fn size(&mut self, page: usize) -> Option<(u32, u32)> {
-        size(&self.read(page, Some(START))?).or_else(|| size(&self.read(page, None)?))
+        self.guarded(|shelf| size(&shelf.read(page, Some(START))?).or_else(|| size(&shelf.read(page, None)?)))
     }
 
     /// A page no wider than asked, in blue, green, red and alpha as GPUI wants, and its true size.
     pub fn draw(&mut self, page: usize, width: u32) -> Option<(RgbaImage, (u32, u32))> {
-        draw(&self.read(page, None)?, width)
+        self.guarded(|shelf| draw(&shelf.read(page, None)?, width))
     }
 }
 
@@ -464,6 +484,17 @@ pub mod tests {
         assert!(folder.exists());
         drop(comic);
         assert!(!folder.exists());
+    }
+
+    #[test]
+    fn one_broken_page_does_not_take_the_others() {
+        let home = tempfile::tempdir().expect("a folder");
+        let mut shelf = Shelf::new(Arc::new(
+            Comic::open(&cbz(home.path())).expect("read").expect("an archive"),
+        ));
+        assert!(shelf.draw(0, 10).is_some());
+        assert_eq!(shelf.guarded(|_| -> Option<()> { panic!("on purpose") }), None);
+        assert!(shelf.draw(1, 10).is_some());
     }
 
     #[test]

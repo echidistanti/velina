@@ -3,6 +3,7 @@
 use super::{GAP, MARGIN, State, Velina};
 use crate::document::{Document, Want};
 use crate::i18n::words;
+use crate::letters::Letters;
 use crate::look::{self, Pal, icon, text, u};
 use crate::selection::{At, Selection, number, step};
 use gpui_kit::component::h_flex;
@@ -20,11 +21,15 @@ use std::sync::{Arc, mpsc};
 
 /// No page gives more matches than this.
 const MOST: usize = 1000;
+/// Farther than this from the page on screen, the text of a page is kept small.
+const CLOSE: usize = 12;
 
 pub struct Reading {
     wants: Option<mpsc::Sender<Want>>,
     asked: HashSet<usize>,
+    /// The text of the pages around the one on screen, and in small that of the others read so far.
     texts: HashMap<usize, Arc<PageText>>,
+    far: HashMap<usize, Letters>,
     count: usize,
     field: Entity<InputState>,
     query: String,
@@ -41,6 +46,7 @@ impl Reading {
             wants: None,
             asked: HashSet::new(),
             texts: HashMap::new(),
+            far: HashMap::new(),
             count: 0,
             field: cx.new(|cx| InputState::new(window, cx).placeholder(words().find_hint)),
             query: String::new(),
@@ -64,6 +70,7 @@ impl Reading {
         self.wants = None;
         self.asked.clear();
         self.texts.clear();
+        self.far.clear();
         self.count = 0;
         self.query.clear();
         self.matches.clear();
@@ -83,6 +90,24 @@ impl Reading {
         }
     }
 
+    fn has(&self, page: usize) -> bool {
+        self.texts.contains_key(&page) || self.far.contains_key(&page)
+    }
+
+    /// The text of a page, wherever it is.
+    fn text(&self, page: usize) -> Option<Arc<PageText>> {
+        let near = self.texts.get(&page).cloned();
+        near.or_else(|| self.far.get(&page).map(|letters| Arc::new(letters.page())))
+    }
+
+    /// Makes small the text of the pages the reader has left behind, to be asked for again on coming back.
+    pub fn keep_near(&mut self, here: usize) {
+        for (page, text) in self.texts.extract_if(|page, _| page.abs_diff(here) > CLOSE) {
+            self.far.insert(page, Letters::new(&text));
+            self.asked.remove(&page);
+        }
+    }
+
     fn counts(&self) -> Vec<usize> {
         (0..self.count)
             .map(|page| self.matches.get(&page).map_or(0, Vec::len))
@@ -90,8 +115,8 @@ impl Reading {
     }
 
     fn search_page(&mut self, page: usize) {
-        if let Some(text) = self.texts.get(&page)
-            && !self.query.is_empty()
+        if !self.query.is_empty()
+            && let Some(text) = self.text(page)
         {
             let found = text.find_opts_limited(&self.query, false, false, MOST);
             if !found.is_empty() {
@@ -126,13 +151,16 @@ impl Velina {
     }
 
     fn got_text(&mut self, page: usize, text: Arc<PageText>, cx: &mut Context<Self>) {
+        self.reading.far.remove(&page);
         self.reading.texts.insert(page, text);
         self.reading.search_page(page);
+        let here = self.here();
+        self.reading.keep_near(here);
         // The first match may only now have come.
         if !self.reading.query.is_empty() && self.reading.current.is_none() {
             let from = self.here();
             // Not before the pages from here on have been read: an earlier one would be jumped to.
-            let read_up_to_it = (from..=page).all(|p| self.reading.texts.contains_key(&p));
+            let read_up_to_it = (from..=page).all(|p| self.reading.has(p));
             if page >= from && read_up_to_it && self.reading.matches.contains_key(&page) {
                 self.reading.current = Some((page, 0));
                 self.show_match();
@@ -190,7 +218,7 @@ impl Velina {
         };
         let (Some(&(w, _)), Some(text), Some(found)) = (
             doc.pages.get(page),
-            self.reading.texts.get(&page),
+            self.reading.text(page),
             self.reading.matches.get(&page).and_then(|m| m.get(i)),
         ) else {
             return;
@@ -220,6 +248,12 @@ impl Velina {
             self.cycle_screen(window, cx);
             return;
         }
+        // Out of the field of the page number, which goes back to the page there is.
+        if Focusable::focus_handle(self.page_field.read(cx), cx).is_focused(window) {
+            self.focus.focus(window, cx);
+            cx.notify();
+            return;
+        }
         let finding = Focusable::focus_handle(self.reading.field.read(cx), cx).is_focused(window);
         if finding || !self.reading.query.is_empty() {
             self.reading.field.update(cx, |f, cx| f.set_value("", window, cx));
@@ -243,7 +277,7 @@ impl Velina {
         };
         let pages: Vec<String> = (selection.from.0..=selection.to.0)
             .filter_map(|page| {
-                let text = self.reading.texts.get(&page)?;
+                let text = self.reading.text(page)?;
                 let letters = selection.on_page(page, text.glyphs.len())?;
                 Some(text.text_of(letters))
             })
@@ -255,7 +289,7 @@ impl Velina {
 
     /// The highlights of a page, over its picture.
     pub(super) fn marks(&self, page: usize, scale: f32, cx: &Context<Self>) -> Vec<AnyElement> {
-        let Some(letters) = self.reading.texts.get(&page) else {
+        let Some(letters) = self.reading.text(page) else {
             return Vec::new();
         };
         let p = look::pal(cx);
@@ -465,12 +499,12 @@ impl Velina {
     pub(super) fn find_box(&self, arrows: bool, p: Pal, cx: &mut Context<Self>) -> AnyElement {
         let w = self.words;
         let r = &self.reading;
-        let read_all = r.texts.len() >= r.count;
+        let read_all = r.texts.len() + r.far.len() >= r.count;
         let counts = r.counts();
         let total: usize = counts.iter().sum();
         let status: Option<SharedString> = if r.query.is_empty() {
             None
-        } else if read_all && r.texts.values().all(|t| t.is_empty()) {
+        } else if read_all && r.texts.values().all(|t| t.is_empty()) && r.far.values().all(Letters::is_empty) {
             Some(w.no_text.into())
         } else if let Some(current) = r.current {
             // The dots say that there are pages still to read.

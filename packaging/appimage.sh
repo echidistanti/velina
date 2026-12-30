@@ -15,6 +15,10 @@ for l in libxkbcommon.so.0:libxkbcommon0 libxkbcommon-x11.so.0:libxkbcommon-x11-
   mkdir -p "AppDir/usr/share/doc/${l##*:}"
   cp -L "/usr/share/doc/${l##*:}/copyright" "AppDir/usr/share/doc/${l##*:}/"
 done
+# The licences of all that is inside: they ask to go along with it.
+mkdir -p AppDir/usr/share/doc/velina
+cp LICENSE-MIT LICENSE-APACHE NOTICE AppDir/usr/share/doc/velina/
+python3 packaging/licences.py AppDir/usr/share/doc/velina/THIRD-PARTY.txt
 patchelf --force-rpath --set-rpath '$ORIGIN/../lib' AppDir/usr/bin/velina
 sed "s/^Type=Application$/Type=Application\nX-AppImage-Version=$v/" packaging/velina.desktop > AppDir/velina.desktop
 cp assets/icon-256.png AppDir/velina.png

@@ -1,6 +1,6 @@
 name: CI
 
-# Every push checks, tests, builds the AppImage and opens it. There is no release job yet.
+# Every push checks, tests, builds the AppImage and opens it. A tag, "v" and the version, also publishes it.
 on:
   push:
   pull_request:
@@ -71,3 +71,25 @@ jobs:
           name: opened
           path: opened/
           retention-days: 7
+
+  # The .zsync file has to go with the AppImage, or no program finds the update.
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: opens
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: velina-appimage
+          path: dist
+      - run: |
+          v="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+          test "$GITHUB_REF_NAME" = "v$v"
+          app="dist/Velina-$v-x86_64.AppImage"
+          test -f "$app"; test -f "$app.zsync"
+          gh release create "v$v" "$app" "$app.zsync" --verify-tag --title "Velina $v" --generate-notes

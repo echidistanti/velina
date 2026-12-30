@@ -101,6 +101,25 @@ xdotool key F9; sleep 1; xdotool key ctrl+q; wait $pid || true; sleep 1
 "$app" >> "$out/log.txt" 2>&1 & pid=$!; sleep 8
 import -window root "$out/30-empty.png"
 
+# Closed with the button right after moving, the place is kept. Two pages at a time, the third is alone at the end.
+xdotool key ctrl+q; wait $pid || true
+"$app" "$PWD/tests/data/sample.pdf" >> "$out/log.txt" 2>&1 & pid=$!; sleep 10
+xdotool windowactivate --sync "$(xdotool search --onlyvisible --class velina | head -1)" || true
+xdotool key Home; sleep 2; xdotool key End; sleep 0.2; xdotool mousemove 896 39 click 1
+wait $pid || true
+closed="$(python3 -c "import json; print([e['place']['page'] for f, e in json.load(open('$VELINA_HOME/places.json')).items() if f.endswith('sample.pdf')])")"; echo "closed on $closed"
+
+# A comic with broken pages: they are lost, the others are there.
+bad=$(mktemp -d)
+convert -size 800x1200 plasma:orange-teal "$bad/1.jpg"; cp "$bad/1.jpg" "$bad/4.jpg"
+head -c 9000 "$bad/1.jpg" > "$bad/2.jpg"; head -c 20000 /dev/urandom > "$bad/3.png"
+(cd "$bad" && zip -q bad.cbz ./*.jpg ./*.png)
+"$app" "$bad/bad.cbz" >> "$out/log.txt" 2>&1 & pid=$!; sleep 8
+xdotool windowactivate --sync "$(xdotool search --onlyvisible --class velina | head -1)" || true
+xdotool key ctrl+2; sleep 1; xdotool key F9; sleep 4
+import -window root "$out/31-broken-pages.png"
+kill -0 $pid
+
 # Comics: a big CBZ, that has to open at once, and a solid CBR made by the real RAR. Page 5 is a double one.
 xdotool key ctrl+q; wait $pid || true
 comic=$(mktemp -d); mkdir "$comic/pages"
@@ -134,3 +153,4 @@ echo "left behind: $(ls -d /tmp/velina-*/ 2> /dev/null | grep -v velina-home || 
 
 # Last, so that the pictures are all there to look at.
 grep -q "line 3" <<< "$copied"
+test "$closed" = "[2]"

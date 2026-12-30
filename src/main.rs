@@ -3,6 +3,7 @@ mod assets;
 mod comic;
 mod document;
 mod i18n;
+mod letters;
 mod look;
 mod memory;
 mod outline;
