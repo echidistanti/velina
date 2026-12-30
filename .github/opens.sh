@@ -4,7 +4,7 @@
 set -euo pipefail
 mkdir -p "$2"; chmod +x "$1"
 export VELINA_HOME=/tmp/velina-home
-APPIMAGE_EXTRACT_AND_RUN=1 XDG_CURRENT_DESKTOP=XFCE LIBGL_ALWAYS_SOFTWARE=1 RUST_LOG=info
+export APPIMAGE_EXTRACT_AND_RUN=1 XDG_CURRENT_DESKTOP=XFCE LIBGL_ALWAYS_SOFTWARE=1 RUST_LOG=info
 rm -rf "$VELINA_HOME"
 # The window has a transparent edge: without a compositor nothing of it is seen.
 dbus-launch xfwm4 --compositor=on --vblank=off > /dev/null 2>&1 &
