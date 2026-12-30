@@ -4,7 +4,7 @@ mod reading;
 mod side;
 mod toolbar;
 
-use crate::document::{Document, Drawn, WIDEST, near};
+use crate::document::{Document, Drawn, Sizes, WIDEST, near};
 use crate::i18n::{Words, words};
 use crate::look::{self, Caption, Pal, caption_button, pal, press, text, u};
 use crate::memory::{self, Place};
@@ -126,6 +126,8 @@ pub struct Velina {
     pages: HashMap<usize, Page>,
     /// The room for the pages, and the zoom, as last laid out.
     laid: (Pixels, Pixels, Zoom),
+    /// Whether to lay out again even if those are the same.
+    stale: bool,
     zoom: Zoom,
     /// How far the pages wider than the window are moved to the left, and how far they can be.
     pan: Pixels,
@@ -164,6 +166,8 @@ impl Velina {
             // Ctrl+Q ends the program without closing the windows first.
             cx.on_app_quit(|app, _| {
                 app.remember();
+                // Lets go of the file, and with it of what was unpacked.
+                app.state = State::Empty;
                 async {}
             }),
         ];
@@ -185,7 +189,10 @@ impl Velina {
         let weak = cx.entity().downgrade();
         window.on_window_should_close(cx, move |_, cx| {
             // Nothing to remember if the view is already gone.
-            let _ = weak.update(cx, |app, _| app.remember());
+            let _ = weak.update(cx, |app, _| {
+                app.remember();
+                app.state = State::Empty;
+            });
             true
         });
         let mut this = Self {
@@ -200,6 +207,7 @@ impl Velina {
             column: side::Side::default(),
             pages: HashMap::new(),
             laid: (px(0.0), px(0.0), Zoom::Width),
+            stale: false,
             zoom: Zoom::Width,
             pan: px(0.0),
             max_pan: px(0.0),
@@ -281,7 +289,8 @@ impl Velina {
                     return false;
                 }
                 match opened {
-                    Ok(doc) => {
+                    Ok(mut doc) => {
+                        app.measure(doc.sizes.take(), turn, cx);
                         app.rows = Rows::new(&doc.pages, app.spread);
                         app.list.reset(app.rows.count());
                         // Laid out again, now that there are pages to measure.
@@ -334,6 +343,56 @@ impl Velina {
         {
             cx.drop_image(old, None);
         }
+        if let Some(size) = drawn.size {
+            self.sized(vec![(drawn.page, size)], cx);
+        }
+        cx.notify();
+    }
+
+    /// Hears the sizes of the pages that were not known when the file was opened.
+    fn measure(&mut self, sizes: Option<Sizes>, turn: u64, cx: &mut Context<Self>) {
+        let Some(sizes) = sizes else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            while let Ok(some) = sizes.recv().await {
+                let going = this.update(cx, |app, cx| {
+                    if app.turn == turn {
+                        app.sized(some, cx);
+                    }
+                    app.turn == turn
+                });
+                if !matches!(going, Ok(true)) {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Lays the pages out again if any is not as big as thought, without moving the reader.
+    fn sized(&mut self, sizes: Vec<(usize, (f32, f32))>, cx: &mut Context<Self>) {
+        let place = self.place();
+        let State::Open(doc) = &mut self.state else {
+            return;
+        };
+        let mut changed = false;
+        for (page, size) in sizes {
+            if let Some(old) = doc.pages.get_mut(page)
+                && *old != size
+            {
+                *old = size;
+                changed = true;
+            }
+        }
+        if !changed {
+            return;
+        }
+        self.rows = Rows::new(&doc.pages, self.spread);
+        self.list.reset(self.rows.count());
+        // One still to be restored says better where the reader was, and so does a page still to go to.
+        self.restore = self.restore.take().or(place);
+        self.stale = true;
         cx.notify();
     }
 
@@ -414,10 +473,10 @@ impl Velina {
         let sheet = div()
             .relative()
             .flex_shrink_0()
-            .cursor_text()
             .w(width)
             .h(height)
             .bg(gpui_kit::white())
+            .when(doc.has_text(), |s| s.cursor_text())
             .when_some(page.picture.as_ref(), |s, (_, picture)| {
                 s.child(img(picture.clone()).size_full())
             })
@@ -483,9 +542,10 @@ impl Velina {
             (room_w, room_h)
         };
         let now = (room_w, room_h, self.zoom);
-        if now == self.laid {
+        if now == self.laid && !self.stale {
             return;
         }
+        self.stale = false;
         // A page wider than the window starts centred: after a zoom, and when the file is opened.
         let zoomed = self.laid.2 != self.zoom || self.laid.0 == px(0.0);
         self.laid = now;

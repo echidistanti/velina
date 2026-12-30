@@ -35,7 +35,7 @@ enum Small {
 
 #[derive(Default)]
 pub struct Side {
-    wants: Option<mpsc::Sender<(usize, f32)>>,
+    wants: Option<mpsc::Sender<(usize, u32)>>,
     small: HashMap<usize, Small>,
     /// The entries of the index whose own entries show.
     open: HashSet<usize>,
@@ -208,7 +208,7 @@ impl Velina {
             && let Some(wants) = &self.column.wants
         {
             // With the thread gone the pages stay white, and can still be pressed.
-            let _ = wants.send((ix, fit * window.scale_factor()));
+            let _ = wants.send((ix, (w * fit * window.scale_factor()).ceil() as u32));
             self.column.small.insert(ix, Small::Asked);
         }
         let picture = match self.column.small.get(&ix) {

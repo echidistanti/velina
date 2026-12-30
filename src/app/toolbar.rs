@@ -124,7 +124,7 @@ impl Velina {
                 })
         })
         .child(div().flex_1().min_w(u(8.0)))
-        .child(self.find_box(wide >= px(620.0), p, cx))
+        .when(doc.has_text(), |row| row.child(self.find_box(wide >= px(620.0), p, cx)))
         .into_any_element()
     }
 

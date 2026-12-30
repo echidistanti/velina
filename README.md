@@ -1,6 +1,6 @@
 # Velina
 
-Un lettore PDF che fa solo il lettore. Rust e [GPUI](https://www.gpui.rs), per Linux.
+Un lettore di PDF e fumetti che fa solo il lettore. Rust e [GPUI](https://www.gpui.rs), per Linux.
 
 ## A che punto è
 
@@ -10,7 +10,10 @@ l'hai lasciato. La password non viene mai salvata.
 Cerca nel testo, seleziona e copia. Mostra due pagine affiancate, con o senza la copertina da sola, e una colonna con le
 miniature o con l'indice del PDF.
 
-Da fare: fumetti (CBZ e CBR), file recenti, filtro serale, link, ricarica automatica.
+Apre i fumetti in CBZ e CBR una pagina alla volta, senza leggere tutto il file. Un CBR compresso in modo "solido" viene
+estratto mentre leggi in una cartella temporanea, cancellata alla chiusura.
+
+Da fare: file recenti, filtro serale, link, ricarica automatica.
 
 ## Tasti
 

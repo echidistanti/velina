@@ -104,7 +104,9 @@ impl Reading {
 impl Velina {
     /// Starts reading the text of the file just opened.
     pub(super) fn read_text(&mut self, doc: &Document, turn: u64, cx: &mut Context<Self>) {
-        let (wants, texts) = doc.read_text();
+        let Some((wants, texts)) = doc.read_text() else {
+            return;
+        };
         self.reading.wants = Some(wants);
         self.reading.count = doc.pages.len();
         cx.spawn(async move |this, cx| {
@@ -141,7 +143,7 @@ impl Velina {
 
     /// Ctrl+F: to the field in the toolbar.
     pub(super) fn open_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !matches!(self.state, State::Open(_)) || self.presenting.is_some() {
+        if !matches!(&self.state, State::Open(doc) if doc.has_text()) || self.presenting.is_some() {
             return;
         }
         self.reading.field.update(cx, |f, cx| f.focus(window, cx));

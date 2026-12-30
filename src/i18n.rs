@@ -41,12 +41,12 @@ pub struct Words {
 }
 
 const IT: Words = Words {
-    open: "Apri un PDF (Ctrl+O)",
+    open: "Apri (Ctrl+O)",
     minimize: "Riduci a icona",
     maximize: "Ingrandisci",
     restore: "Ripristina",
     close: "Chiudi",
-    empty: "Trascina qui un PDF, o premi Ctrl+O",
+    empty: "Trascina qui un PDF o un fumetto, o premi Ctrl+O",
     drop: "Lascia per aprire",
     loading: "Apertura…",
     locked: "Questo PDF è protetto",
@@ -72,20 +72,20 @@ const IT: Words = Words {
     cover: "Copertina da sola (Ctrl+4)",
     thumbnails: "Miniature",
     index: "Indice",
-    no_index: "Questo PDF non ha un indice.",
+    no_index: "Questo documento non ha un indice.",
     fold: "Chiudi il capitolo",
     unfold: "Apri il capitolo",
     page_name: "Pagina",
-    unreadable: "Non riesco a leggere questo file come PDF.",
+    unreadable: "Non riesco a leggere questo file. Velina apre PDF, CBZ e CBR.",
 };
 
 const EN: Words = Words {
-    open: "Open a PDF (Ctrl+O)",
+    open: "Open (Ctrl+O)",
     minimize: "Minimize",
     maximize: "Maximize",
     restore: "Restore",
     close: "Close",
-    empty: "Drop a PDF here, or press Ctrl+O",
+    empty: "Drop a PDF or a comic here, or press Ctrl+O",
     drop: "Drop to open",
     loading: "Opening…",
     locked: "This PDF is protected",
@@ -111,11 +111,11 @@ const EN: Words = Words {
     cover: "Cover on its own (Ctrl+4)",
     thumbnails: "Thumbnails",
     index: "Contents",
-    no_index: "This PDF has no table of contents.",
+    no_index: "This document has no table of contents.",
     fold: "Close the chapter",
     unfold: "Open the chapter",
     page_name: "Page",
-    unreadable: "This file cannot be read as a PDF.",
+    unreadable: "This file cannot be read. Velina opens PDF, CBZ and CBR.",
 };
 
 pub fn words() -> Words {

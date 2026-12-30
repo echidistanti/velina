@@ -10,15 +10,17 @@ repository = "https://github.com/echidistanti/velina"
 [dependencies]
 async-channel = "2.5.0"
 gpui-kit = "1.1.0"
+fast_image_resize = "6.2.0"
 dirs = "7.0.0"
-image = { version = "0.25", default-features = false, features = ["png"] }
+# What scanned comics are made of; anything else in them is shown as a page that cannot be drawn.
+image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "tiff", "webp"] }
 # The page renderer of PdfCraft (MIT OR Apache-2.0), pinned.
 pdfcraft-render = { git = "https://github.com/storytold/pdfcraft", rev = "58b865115e42fe941dddc5390461ee21bd1e87f5" }
+rar-rs = "0.25.0"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
-
-[dev-dependencies]
 tempfile = "3.27.0"
+zip = { version = "9.10.1", default-features = false, features = ["deflate", "deflate64"] }
 
 [profile.dev]
 debug = "line-tables-only"

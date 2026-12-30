@@ -1,5 +1,6 @@
-//! An open PDF: the sizes of its pages, and a thread of its own that draws them.
+//! An open file, a PDF or a comic: the sizes of its pages, and a thread of its own that draws them.
 
+use crate::comic::{Comic, Shelf, TALLEST};
 use crate::outline::{self, Entry};
 use gpui_kit::RenderImage;
 use image::{Frame, RgbaImage};
@@ -8,6 +9,7 @@ use std::collections::VecDeque;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
+use std::time::{Duration, Instant};
 
 /// A picture is never asked wider than this: beyond, it is stretched.
 pub const WIDEST: u32 = 4000;
@@ -45,49 +47,134 @@ pub type Thumbs = async_channel::Receiver<(usize, Thumb)>;
 /// More small pages than this are never in view at once.
 const WAITING: usize = 24;
 
+/// Sizes of pages found out after the file was opened.
+pub type Sizes = async_channel::Receiver<Vec<(usize, (f32, f32))>>;
+
+/// How often to look whether a page has been unpacked.
+const PAUSE: Duration = Duration::from_millis(30);
+
 /// What comes back: no picture if the page was scrolled away, or could not be drawn.
 pub struct Drawn {
     pub page: usize,
     pub width: u32,
     pub picture: Option<Arc<RenderImage>>,
     pub failed: bool,
+    /// The size of the page, where only drawing it tells.
+    pub size: Option<(f32, f32)>,
+}
+
+/// Where the pages come from.
+#[derive(Clone)]
+enum Source {
+    Pdf {
+        bytes: Arc<Vec<u8>>,
+        config: RenderConfig,
+        sizes: Arc<Vec<(f32, f32)>>,
+    },
+    Comic(Arc<Comic>),
+}
+
+/// Draws the pages for one thread.
+enum Painter {
+    Pdf(Box<PageRenderer>, Arc<Vec<(f32, f32)>>),
+    Comic(Box<Shelf>),
+}
+
+impl Painter {
+    fn new(source: Source) -> Self {
+        match source {
+            Source::Pdf { bytes, config, sizes } => {
+                Self::Pdf(Box::new(PageRenderer::new(bytes, config.on_screen())), sizes)
+            }
+            Source::Comic(comic) => Self::Comic(Box::new(Shelf::new(comic))),
+        }
+    }
+
+    fn ready(&self, page: usize) -> bool {
+        match self {
+            Self::Pdf(..) => true,
+            Self::Comic(shelf) => shelf.ready(page),
+        }
+    }
+
+    /// The page so many pixels wide, or less, and its size if this is how it is found out.
+    fn draw(&mut self, page: usize, width: u32, preview: bool) -> Option<(Arc<RenderImage>, Option<(f32, f32)>)> {
+        let (picture, size) = match self {
+            Self::Pdf(renderer, sizes) => {
+                let &(w, h) = sizes.get(page)?;
+                let scale = (width as f32 / w).min(TALLEST / h);
+                (draw(renderer, page, scale, preview)?, None)
+            }
+            Self::Comic(shelf) => {
+                let (picture, size) = shelf.draw(page, width)?;
+                (picture, Some(points(size)))
+            }
+        };
+        Some((Arc::new(RenderImage::new(vec![Frame::new(picture)])), size))
+    }
+}
+
+/// At the true size, a pixel of a scan is one of the screen.
+fn points((w, h): (u32, u32)) -> (f32, f32) {
+    (w as f32 * 0.75, h as f32 * 0.75)
 }
 
 pub struct Document {
-    /// Width and height of each page, in points.
+    /// Width and height of each page, in points. In a comic, a guess until `sizes` says.
     pub pages: Vec<(f32, f32)>,
     pub outline: Vec<Entry>,
     asks: mpsc::Sender<Ask>,
     /// The page the reader is on.
     focus: Arc<AtomicUsize>,
-    bytes: Arc<Vec<u8>>,
-    config: RenderConfig,
+    pub sizes: Option<Sizes>,
+    source: Source,
+}
+
+impl Drop for Document {
+    fn drop(&mut self) {
+        // The threads let go of the comic a little later, and at the end of the program perhaps never.
+        if let Source::Comic(comic) = &self.source {
+            comic.close();
+        }
+    }
 }
 
 impl Document {
     /// Reads the file and starts its thread. Slow on big files: not for the thread of the window.
     pub fn open(path: &Path, password: Option<&str>, drawn: async_channel::Sender<Drawn>) -> Result<Self, OpenError> {
-        let bytes = Arc::new(std::fs::read(path).map_err(|e| OpenError::Invalid(e.to_string()))?);
-        let info = inspect(bytes.clone(), password)?;
-        let pages: Vec<(f32, f32)> = info
-            .pages
-            .iter()
-            .map(|p| (p.width.max(1.0), p.height.max(1.0)))
-            .collect();
-        let outline = outline::flat(&info.outline, &info.pages);
+        let (source, pages, outline) = match Comic::open(path).map_err(OpenError::Invalid)? {
+            Some(comic) => {
+                let comic = Arc::new(comic);
+                // The other pages are taken to be as big as the first, until they are measured.
+                let first = first_size(&comic).map_or((600.0, 900.0), points);
+                let pages = vec![first; comic.count()];
+                (Source::Comic(comic), pages, Vec::new())
+            }
+            None => {
+                let bytes = Arc::new(std::fs::read(path).map_err(|e| OpenError::Invalid(e.to_string()))?);
+                let info = inspect(bytes.clone(), password)?;
+                let pages: Vec<(f32, f32)> = info
+                    .pages
+                    .iter()
+                    .map(|p| (p.width.max(1.0), p.height.max(1.0)))
+                    .collect();
+                let config = RenderConfig {
+                    password: password.map(Arc::from),
+                    ..Default::default()
+                };
+                let sizes = Arc::new(pages.clone());
+                let outline = outline::flat(&info.outline, &info.pages);
+                (Source::Pdf { bytes, config, sizes }, pages, outline)
+            }
+        };
         if pages.is_empty() {
             return Err(OpenError::Invalid("no pages".into()));
         }
         let (asks, inbox) = mpsc::channel::<Ask>();
         let focus = Arc::new(AtomicUsize::new(0));
-        let (sizes, reader) = (pages.clone(), focus.clone());
-        let config = RenderConfig {
-            password: password.map(Arc::from),
-            ..Default::default()
-        };
-        let (drawing, settings) = (bytes.clone(), config.clone());
+        let (reader, from) = (focus.clone(), source.clone());
         std::thread::spawn(move || {
-            let mut renderer = PageRenderer::new(drawing, settings.on_screen());
+            let mut painter = Painter::new(from);
             let mut queue: Vec<Ask> = Vec::new();
             loop {
                 if queue.is_empty() {
@@ -100,52 +187,78 @@ impl Document {
                 // The nearest to the reader first.
                 let here = reader.load(Ordering::Relaxed);
                 queue.sort_by_key(|a| std::cmp::Reverse(a.page.abs_diff(here)));
-                let Some(Ask { page, width }) = queue.pop() else {
+                // The last one that need not be waited for.
+                let Some(at) = queue.iter().rposition(|a| painter.ready(a.page)) else {
+                    match inbox.recv_timeout(PAUSE) {
+                        Ok(ask) => queue.push(ask),
+                        Err(mpsc::RecvTimeoutError::Timeout) => {}
+                        Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                    }
                     continue;
                 };
+                let Ask { page, width } = queue.remove(at);
                 let mut answer = Drawn {
                     page,
                     width,
                     picture: None,
                     failed: false,
+                    size: None,
                 };
                 if page.abs_diff(here) <= near(width) {
-                    let scale = width as f32 / sizes.get(page).map_or(1.0, |s| s.0);
-                    answer.picture = draw(&mut renderer, page, scale, false);
-                    answer.failed = answer.picture.is_none();
+                    match painter.draw(page, width, false) {
+                        Some((picture, size)) => (answer.picture, answer.size) = (Some(picture), size),
+                        None => answer.failed = true,
+                    }
                 }
                 if drawn.send_blocking(answer).is_err() {
                     return;
                 }
             }
         });
+        let sizes = match &source {
+            Source::Comic(comic) => {
+                let (out, sizes) = async_channel::unbounded();
+                let (shelf, count) = (Shelf::new(comic.clone()), comic.count());
+                std::thread::spawn(move || measure(shelf, count, &out));
+                Some(sizes)
+            }
+            Source::Pdf { .. } => None,
+        };
         Ok(Self {
             pages,
             outline,
             asks,
             focus,
-            bytes,
-            config,
+            sizes,
+            source,
         })
     }
 
-    /// Starts a second thread that reads the text of the pages, not to hold up the drawing.
-    pub fn read_text(&self) -> (mpsc::Sender<Want>, Texts) {
-        let (wants, inbox) = mpsc::channel::<Want>();
-        let (out, texts) = async_channel::unbounded();
-        let (bytes, config, count) = (self.bytes.clone(), self.config.clone(), self.pages.len());
-        std::thread::spawn(move || read(bytes, config, count, &inbox, &out));
-        (wants, texts)
+    /// Whether there may be text to find and select: never in a comic.
+    pub fn has_text(&self) -> bool {
+        matches!(self.source, Source::Pdf { .. })
     }
 
-    /// Starts a thread for the pages in small, asked for with their scale. It reads the file only when the first is.
-    pub fn draw_thumbs(&self) -> (mpsc::Sender<(usize, f32)>, Thumbs) {
-        let (wants, inbox) = mpsc::channel::<(usize, f32)>();
+    /// Starts a second thread that reads the text of the pages, not to hold up the drawing.
+    pub fn read_text(&self) -> Option<(mpsc::Sender<Want>, Texts)> {
+        let Source::Pdf { bytes, config, .. } = self.source.clone() else {
+            return None;
+        };
+        let (wants, inbox) = mpsc::channel::<Want>();
+        let (out, texts) = async_channel::unbounded();
+        let count = self.pages.len();
+        std::thread::spawn(move || read(bytes, config, count, &inbox, &out));
+        Some((wants, texts))
+    }
+
+    /// Starts a thread for the pages in small, asked for with their width. It reads the file only when the first is.
+    pub fn draw_thumbs(&self) -> (mpsc::Sender<(usize, u32)>, Thumbs) {
+        let (wants, inbox) = mpsc::channel::<(usize, u32)>();
         let (out, thumbs) = async_channel::unbounded();
-        let (bytes, config) = (self.bytes.clone(), self.config.clone());
+        let source = self.source.clone();
         std::thread::spawn(move || {
-            let mut renderer = None;
-            let mut waiting: VecDeque<(usize, f32)> = VecDeque::new();
+            let mut painter = None;
+            let mut waiting: VecDeque<(usize, u32)> = VecDeque::new();
             loop {
                 if waiting.is_empty() {
                     match inbox.recv() {
@@ -161,12 +274,21 @@ impl Document {
                         return;
                     }
                 }
-                let Some((page, scale)) = waiting.pop_front() else {
+                let painter = painter.get_or_insert_with(|| Painter::new(source.clone()));
+                let Some(at) = waiting.iter().position(|&(page, _)| painter.ready(page)) else {
+                    match inbox.recv_timeout(PAUSE) {
+                        Ok(want) => waiting.push_back(want),
+                        Err(mpsc::RecvTimeoutError::Timeout) => {}
+                        Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                    }
                     continue;
                 };
-                let renderer =
-                    renderer.get_or_insert_with(|| PageRenderer::new(bytes.clone(), config.clone().on_screen()));
-                let thumb = draw(renderer, page, scale, true).map_or(Thumb::Failed, Thumb::Drawn);
+                let Some((page, width)) = waiting.remove(at) else {
+                    continue;
+                };
+                let thumb = painter
+                    .draw(page, width, true)
+                    .map_or(Thumb::Failed, |(picture, _)| Thumb::Drawn(picture));
                 if out.send_blocking((page, thumb)).is_err() {
                     return;
                 }
@@ -183,6 +305,47 @@ impl Document {
     pub fn look_at(&self, page: usize) {
         self.focus.store(page, Ordering::Relaxed);
     }
+}
+
+/// The size of the first page, unless it takes long: then the reader should not wait for it.
+fn first_size(comic: &Arc<Comic>) -> Option<(u32, u32)> {
+    let mut shelf = Shelf::new(comic.clone());
+    let start = Instant::now();
+    while !shelf.ready(0) {
+        if start.elapsed() > Duration::from_secs(1) {
+            return None;
+        }
+        std::thread::sleep(PAUSE);
+    }
+    shelf.size(0)
+}
+
+/// Measures every page, telling the sizes in handfuls not to lay the pages out again for each.
+fn measure(mut shelf: Shelf, count: usize, out: &async_channel::Sender<Vec<(usize, (f32, f32))>>) {
+    let mut found = Vec::new();
+    let mut told = Instant::now();
+    let tell = |found: &mut Vec<_>| found.is_empty() || out.send_blocking(std::mem::take(found)).is_ok();
+    for page in 0..count {
+        if out.is_closed() {
+            return;
+        }
+        while !shelf.ready(page) {
+            if out.is_closed() || !tell(&mut found) {
+                return;
+            }
+            std::thread::sleep(PAUSE);
+        }
+        if let Some(size) = shelf.size(page) {
+            found.push((page, points(size)));
+        }
+        if told.elapsed() > Duration::from_millis(150) {
+            if !tell(&mut found) {
+                return;
+            }
+            told = Instant::now();
+        }
+    }
+    tell(&mut found);
 }
 
 /// Pages wanted now come first; then, if all were wanted, the others in order.
@@ -250,7 +413,7 @@ fn take(want: Want, now: &mut Vec<usize>, sweep: &mut Option<usize>) {
     }
 }
 
-fn draw(renderer: &mut PageRenderer, page: usize, scale: f32, preview: bool) -> Option<Arc<RenderImage>> {
+fn draw(renderer: &mut PageRenderer, page: usize, scale: f32, preview: bool) -> Option<RgbaImage> {
     let out = renderer.render(RenderRequest {
         page,
         scale,
@@ -265,8 +428,7 @@ fn draw(renderer: &mut PageRenderer, page: usize, scale: f32, preview: bool) -> 
     for pixel in bytes.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
     }
-    let picture = RgbaImage::from_raw(out.width, out.height, bytes)?;
-    Some(Arc::new(RenderImage::new(vec![Frame::new(picture)])))
+    RgbaImage::from_raw(out.width, out.height, bytes)
 }
 
 #[cfg(test)]
@@ -290,7 +452,7 @@ mod tests {
     #[test]
     fn the_text_of_every_page_is_read() {
         let doc = Document::open(&file("sample.pdf"), None, async_channel::unbounded().0).expect("the sample opens");
-        let (wants, texts) = doc.read_text();
+        let (wants, texts) = doc.read_text().expect("a PDF has text");
         wants.send(Want::All).expect("the thread is there");
         for expected in 0..3 {
             let (page, text) = texts.recv_blocking().expect("a text");
@@ -300,10 +462,28 @@ mod tests {
     }
 
     #[test]
+    fn a_comic_opens_and_its_pages_are_measured() {
+        let home = tempfile::tempdir().expect("a folder");
+        let (tx, rx) = async_channel::unbounded();
+        let mut doc = Document::open(&crate::comic::tests::cbz(home.path()), None, tx).expect("it opens");
+        assert!(!doc.has_text());
+        assert_eq!(doc.pages, [(15.0, 22.5); 3]);
+        let sizes = doc.sizes.take().expect("a comic is measured later");
+        let mut all = Vec::new();
+        while let Ok(some) = sizes.recv_blocking() {
+            all.extend(some);
+        }
+        assert_eq!(all, [(0, (15.0, 22.5)), (1, (30.0, 22.5)), (2, (15.0, 22.5))]);
+        doc.ask(1, 400);
+        let drawn = rx.recv_blocking().expect("an answer");
+        assert!(drawn.picture.is_some() && drawn.size == Some((30.0, 22.5)));
+    }
+
+    #[test]
     fn a_page_is_drawn_in_small() {
         let doc = Document::open(&file("sample.pdf"), None, async_channel::unbounded().0).expect("the sample opens");
         let (wants, thumbs) = doc.draw_thumbs();
-        wants.send((2, 0.2)).expect("the thread is there");
+        wants.send((2, 120)).expect("the thread is there");
         assert!(matches!(thumbs.recv_blocking(), Ok((2, Thumb::Drawn(_)))));
     }
 

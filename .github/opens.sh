@@ -82,5 +82,34 @@ grep -q '"page":2' "$VELINA_HOME/places.json"
 open_locked; unlock
 import -window root "$out/6-again.png"
 xdotool key ctrl+q
+# Comics: a big CBZ, that has to open at once, and a solid CBR made by the real RAR. Page 5 is a double one.
+xdotool key ctrl+q; wait $pid || true
+comic=$(mktemp -d); mkdir "$comic/pages"
+for n in $(seq 1 12); do
+  size=1400x2100; if [ "$n" = 5 ]; then size=2800x2100; fi
+  convert -size $size plasma:orange-teal -quality 92 -gravity center -pointsize 500 -fill white -annotate 0 "$n" "$comic/pages/page$n.jpg"
+done
+convert -size 2000x3000 xc:gray +noise Random -quality 98 "$comic/noise.jpg"
+(cd "$comic" && rar a -s -m5 -inul solid.cbr pages && cp -r pages big && for n in $(seq 100 249); do ln noise.jpg "big/page$n.jpg"; done && zip -q -0 -r big.cbz big)
+ls -l "$comic"/*.cb?
+comic() { "$app" "$1" >> "$out/log.txt" 2>&1 & pid=$!; sleep "$2"; xdotool windowactivate --sync "$(xdotool search --onlyvisible --class velina | head -1)" || true; }
+comic "$comic/big.cbz" 10
+grep -E "^(VmHWM|VmRSS)" "/proc/$(pgrep -n -x velina)/status" || true
+grep -E "^(rchar|read_bytes)" "/proc/$(pgrep -n -x velina)/io" || true
+import -window root "$out/20-cbz.png"
+xdotool key ctrl+2; sleep 1; xdotool key ctrl+3; sleep 1; xdotool key F9; sleep 1
+for n in 1 2 3; do xdotool key Next; sleep 0.5; done; sleep 5
+import -window root "$out/21-cbz-two.png"
+xdotool key End; sleep 5
+import -window root "$out/22-cbz-end.png"
+xdotool key ctrl+q; wait $pid || true
+comic "$comic/solid.cbr" 10
+import -window root "$out/23-cbr.png"
+ls -d /tmp/velina-*/ || true
+xdotool key ctrl+3; sleep 1; xdotool key F11; sleep 3; xdotool key F11; sleep 3; xdotool key Right; sleep 1; xdotool key Right; sleep 4
+import -window root "$out/24-cbr-alone.png"
+xdotool key Escape; sleep 3; xdotool key ctrl+q; wait $pid || true; sleep 1
+echo "left behind: $(ls -d /tmp/velina-*/ 2> /dev/null | grep -v velina-home || true)"
+
 # Last, so that the pictures are all there to look at.
 grep -q "line 3" <<< "$copied"

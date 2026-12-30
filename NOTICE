@@ -1,3 +1,6 @@
 Velina draws its pages with pdfcraft-render, part of PdfCraft (https://github.com/storytold/pdfcraft),
 Copyright 2026 ArtCraft Team and the PdfCraft contributors, MIT OR Apache-2.0.
 Velina is not affiliated with PdfCraft or ArtCraft.
+
+Velina reads RAR archives with rar-rs (https://github.com/yjdyamv/rar-rs), Copyright 2025 librar contributors and
+2026 yjdyamv, BSD-2-Clause, with portions under Apache-2.0. It has no code of RARLAB's unrar.

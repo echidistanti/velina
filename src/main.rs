@@ -1,5 +1,6 @@
 mod app;
 mod assets;
+mod comic;
 mod document;
 mod i18n;
 mod look;
