@@ -10,8 +10,8 @@ use gpui_kit::component::{TitleBar, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Context, Decorations, DispatchPhase, Entity, FocusHandle, KeyBinding, ListAlignment, ListOffset,
-    ListState, PathPromptOptions, Pixels, RenderImage, Role, ScrollWheelEvent, SharedString, Subscription, Window,
-    canvas, div, img, list, px,
+    ListState, PathPromptOptions, Pixels, RenderImage, Role, ScrollEvent, SharedString, Subscription, Window, canvas,
+    div, img, list, px,
 };
 use pdfcraft_render::OpenError;
 use std::collections::HashMap;
@@ -399,7 +399,7 @@ impl Velina {
     }
 
     /// Ctrl and the wheel zoom; the wheel sideways, or with Shift, moves a wide page.
-    fn wheeled(&mut self, event: &ScrollWheelEvent, cx: &mut Context<Self>) {
+    fn wheeled(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
         let delta = event.delta.pixel_delta(px(20.0));
         if event.modifiers.control {
             self.wheel += f32::from(delta.y);
@@ -719,7 +719,7 @@ impl Render for Velina {
                 let wheel = canvas(
                     |_, _, _| (),
                     move |bounds, _, window, _| {
-                        window.on_mouse_event(move |event: &ScrollWheelEvent, phase, _, cx| {
+                        window.on_mouse_event(move |event: &ScrollEvent, phase, _, cx| {
                             if phase == DispatchPhase::Capture && bounds.contains(&event.position) {
                                 // Nothing to do if the window is already gone.
                                 let _ = app.update(cx, |app, cx| app.wheeled(event, cx));
