@@ -23,6 +23,9 @@ use std::sync::{Arc, mpsc};
 /// No page gives more matches than this.
 const MOST: usize = 1000;
 
+/// Each page painted: which one, and where.
+type Frames = Rc<RefCell<Vec<(usize, Bounds<Pixels>)>>>;
+
 pub struct Reading {
     wants: Option<mpsc::Sender<Want>>,
     asked: HashSet<usize>,
@@ -38,7 +41,7 @@ pub struct Reading {
     /// The letter where the drag started, while the button is down.
     anchor: Option<At>,
     /// Where the pages on screen are, noted as they are painted.
-    frames: Rc<RefCell<Vec<(usize, Bounds<Pixels>)>>>,
+    frames: Frames,
 }
 
 impl Reading {
