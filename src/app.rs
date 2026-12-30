@@ -357,7 +357,6 @@ impl Velina {
         let spare = width + px(2.0 * MARGIN) - room;
         self.reading.want(ix);
         let marks = self.marks(ix, f32::from(width) / w, cx);
-        let frame = self.frame(ix);
         let page = self.pages.entry(ix).or_default();
         let have = page.picture.as_ref().map(|(at, _)| *at);
         if have != Some(wanted) && page.asked != Some(wanted) && page.failed != Some(wanted) {
@@ -375,7 +374,6 @@ impl Velina {
                 s.child(img(picture.clone()).size_full())
             })
             .children(marks)
-            .child(frame)
             .when(page.failed == Some(wanted), |s| {
                 s.flex().items_center().justify_center().child(text("⚠", 32.0, p.warn))
             });
@@ -749,7 +747,6 @@ impl Render for Velina {
         }
         let presenting = self.presenting.is_some();
         self.lay_out(window);
-        self.reading.new_frame();
         self.follow(cx);
         let body = match &self.state {
             State::Open(doc) => {

@@ -9,22 +9,17 @@ use gpui_kit::component::h_flex;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, Bounds, ClipboardItem, Context, DispatchPhase, Entity, Focusable, HitboxBehavior, Hsla, ListOffset,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollEvent, SharedString, Subscription,
-    Window, canvas, div, px,
+    AnyElement, Bounds, ClipboardItem, Context, DispatchPhase, Entity, Focusable, Hsla, ListOffset, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollEvent, SharedString, Subscription, Window,
+    canvas, div, point, px,
 };
 use pdfcraft_render::PageText;
-use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
-use std::rc::Rc;
 use std::sync::{Arc, mpsc};
 
 /// No page gives more matches than this.
 const MOST: usize = 1000;
-
-/// Each page painted: which one, and where.
-type Frames = Rc<RefCell<Vec<(usize, Bounds<Pixels>)>>>;
 
 pub struct Reading {
     wants: Option<mpsc::Sender<Want>>,
@@ -38,8 +33,6 @@ pub struct Reading {
     selection: Option<Selection>,
     /// The letter where the drag started, while the button is down.
     anchor: Option<At>,
-    /// Where the pages on screen are, noted as they are painted.
-    frames: Frames,
 }
 
 impl Reading {
@@ -55,7 +48,6 @@ impl Reading {
             current: None,
             selection: None,
             anchor: None,
-            frames: Rc::default(),
         }
     }
 
@@ -79,10 +71,6 @@ impl Reading {
         self.selection = None;
         self.anchor = None;
         self.field.update(cx, |f, cx| f.set_value("", window, cx));
-    }
-
-    pub fn new_frame(&self) {
-        self.frames.borrow_mut().clear();
     }
 
     /// Asks for the text of a page on screen, once.
@@ -110,17 +98,6 @@ impl Reading {
                 self.matches.insert(page, found);
             }
         }
-    }
-
-    /// The page and letter under a point of the window: the nearest letter of the nearest page on screen.
-    fn letter_at(&self, at: Point<Pixels>, sizes: &[(f32, f32)]) -> Option<At> {
-        let frames = self.frames.borrow();
-        let away = |b: &Bounds<Pixels>| f32::from((b.top() - at.y).max(at.y - b.bottom()).max(px(0.0)));
-        let &(page, bounds) = frames.iter().min_by(|a, b| away(&a.1).total_cmp(&away(&b.1)))?;
-        let scale = f32::from(bounds.size.width) / sizes.get(page)?.0;
-        let x = f32::from(at.x - bounds.left()) / scale;
-        let y = f32::from(at.y - bounds.top()) / scale;
-        Some((page, self.texts.get(&page)?.nearest(x, y)?))
     }
 }
 
@@ -309,15 +286,40 @@ impl Velina {
         marks
     }
 
-    /// Notes where a page is painted, to know what the mouse is on.
-    pub(super) fn frame(&self, page: usize) -> impl IntoElement + use<> {
-        let frames = self.reading.frames.clone();
-        canvas(
-            |_, _, _| (),
-            move |bounds, _, _, _| frames.borrow_mut().push((page, bounds)),
-        )
-        .absolute()
-        .size_full()
+    /// Where a page on screen is, worked out as `page` lays it out.
+    fn sheet(&self, ix: usize, (w, h): (f32, f32)) -> Option<Bounds<Pixels>> {
+        let row = self.list.bounds_for_item(ix)?;
+        let (width, height) = self.size(w, h);
+        let centred = row.left() + (row.size.width - width) * 0.5;
+        let at = if self.presenting.is_some() {
+            point(centred, row.top() + (row.size.height - height) * 0.5)
+        } else {
+            let spare = width + px(2.0 * MARGIN) - self.laid.0;
+            let left = if spare > px(0.0) {
+                row.left() + (px(MARGIN) - self.pan.min(spare))
+            } else {
+                centred
+            };
+            point(left, row.top() + px(GAP))
+        };
+        Some(Bounds::new(at, gpui_kit::size(width, height)))
+    }
+
+    /// The page and letter under a point of the window: the nearest letter of the nearest page on screen.
+    fn letter_at(&self, at: Point<Pixels>) -> Option<At> {
+        let State::Open(doc) = &self.state else {
+            return None;
+        };
+        let view = self.list.viewport_bounds();
+        let away = |b: &Bounds<Pixels>| f32::from((b.top() - at.y).max(at.y - b.bottom()).max(px(0.0)));
+        let (page, bounds) = (self.list.logical_scroll_top().item_ix..doc.pages.len())
+            .map_while(|ix| Some((ix, self.sheet(ix, doc.pages[ix])?)))
+            .take_while(|(_, b)| b.top() < view.bottom())
+            .min_by(|a, b| away(&a.1).total_cmp(&away(&b.1)))?;
+        let scale = f32::from(bounds.size.width) / doc.pages[page].0;
+        let x = f32::from(at.x - bounds.left()) / scale;
+        let y = f32::from(at.y - bounds.top()) / scale;
+        Some((page, self.reading.texts.get(&page)?.nearest(x, y)?))
     }
 
     /// Hears the wheel and the mouse over the pages, before the list does.
@@ -330,9 +332,8 @@ impl Velina {
                 if bounds.size.width != laid.0 || bounds.size.height != laid.1 {
                     window.request_animation_frame();
                 }
-                window.insert_hitbox(bounds, HitboxBehavior::Normal)
             },
-            move |bounds, hitbox, window, _| {
+            move |bounds, (), window, _| {
                 // In all of these, nothing to do if the window is already gone.
                 let wheel = app.clone();
                 window.on_mouse_event(move |event: &ScrollEvent, phase, _, cx| {
@@ -342,7 +343,9 @@ impl Velina {
                 });
                 let down = app.clone();
                 window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
-                    if phase == DispatchPhase::Bubble && event.button == MouseButton::Left && hitbox.is_hovered(window)
+                    if phase == DispatchPhase::Bubble
+                        && event.button == MouseButton::Left
+                        && bounds.contains(&event.position)
                     {
                         let _ = down.update(cx, |app, cx| app.pressed(event, window, cx));
                     }
@@ -366,12 +369,12 @@ impl Velina {
     }
 
     fn pressed(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let State::Open(doc) = &self.state else {
+        if !matches!(self.state, State::Open(_)) {
             return;
-        };
+        }
         // So that Ctrl+C copies from the pages, not from the field to find.
         self.focus.focus(window, cx);
-        let Some(at) = self.reading.letter_at(event.position, &doc.pages) else {
+        let Some(at) = self.letter_at(event.position) else {
             self.reading.selection = None;
             cx.notify();
             return;
@@ -389,7 +392,7 @@ impl Velina {
     }
 
     fn dragged(&mut self, to: Point<Pixels>, view: Bounds<Pixels>, cx: &mut Context<Self>) {
-        let (Some(anchor), State::Open(doc)) = (self.reading.anchor, &self.state) else {
+        let Some(anchor) = self.reading.anchor else {
             return;
         };
         // Dragging past an edge moves the pages along.
@@ -398,7 +401,7 @@ impl Velina {
         } else if to.y < view.top() {
             self.list.scroll_by(px(-24.0));
         }
-        if let Some(head) = self.reading.letter_at(to, &doc.pages) {
+        if let Some(head) = self.letter_at(to) {
             for page in anchor.0.min(head.0)..=anchor.0.max(head.0) {
                 self.reading.want(page);
             }
