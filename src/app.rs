@@ -5,7 +5,7 @@ mod toolbar;
 
 use crate::document::{Document, Drawn, WIDEST, near};
 use crate::i18n::{Words, words};
-use crate::look::{self, Caption, Pal, caption_button, icon, pal, press, text, u};
+use crate::look::{self, Caption, Pal, caption_button, pal, press, text, u};
 use crate::memory::{self, Place};
 use crate::zoom::{Zoom, page_size};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
