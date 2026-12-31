@@ -669,8 +669,8 @@ impl Velina {
         let p = pal(cx);
         let f = &self.filling;
         // One writes on the page, not on the window: in a dark window the page is still white.
-        let paper: gpui_kit::Hsla = rgb(self.toned.paper(false)).into();
-        let ink: gpui_kit::Hsla = rgb(if self.toned == Tone::Night { 0xd8d8d8 } else { 0x1c1e20 }).into();
+        let paper: gpui_kit::Hsla = gpui_kit::rgb(self.toned.paper(false)).into();
+        let ink: gpui_kit::Hsla = gpui_kit::rgb(if self.toned == Tone::Night { 0xd8d8d8 } else { 0x1c1e20 }).into();
         let first = form.spots.partition_point(|s| s.page < page);
         let mut out = Vec::new();
         for ix in first..form.spots.len() {
