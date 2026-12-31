@@ -5,6 +5,7 @@ use super::*;
 use crate::look::icon;
 use crate::memory::Settings;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::Undo;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::{Anchor, FontWeight, WeakEntity};
 use std::path::Path;
@@ -50,7 +51,7 @@ impl Velina {
     pub(super) fn more(&self, p: Pal, cx: &mut Context<Self>) -> AnyElement {
         let w = self.words;
         let open = matches!(self.state, State::Open(_));
-        let savable = self.may_save();
+        let (savable, form, undo) = (self.may_save(), self.has_form(), self.may_undo());
         let text_too = matches!(&self.state, State::Open(doc) if doc.has_text());
         let (zoom, spread, side) = (self.zoom, self.spread, self.side.is_some());
         let (past, ahead) = (!self.past.is_empty(), !self.ahead.is_empty());
@@ -77,6 +78,9 @@ impl Velina {
                 }
                 if savable {
                     menu = menu.menu(bare(w.form_save), Box::new(SaveAs));
+                }
+                if form {
+                    menu = menu.menu_with_enable(bare(w.undo), Box::new(Undo), undo);
                 }
                 if open {
                     menu = menu

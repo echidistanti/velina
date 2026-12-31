@@ -46,7 +46,7 @@ Written in Rust. <i>Velina</i> is Italian for tissue paper: so thin that you see
 
 ## Forms, filled on the page
 
-Type where the form wants it, go on with <kbd>Tab</kbd>, and save a copy. A date or a number written the wrong way is told at once, and the usual totals add up by themselves.
+Type where the form wants it, go on with <kbd>Tab</kbd>, undo with <kbd>Ctrl</kbd>+<kbd>Z</kbd>, and save a copy. A date or a number written the wrong way is told at once, and the usual totals add up by themselves.
 
 <p align="center">
   <img src="docs/form.png" width="80%" alt="A form being filled in the dark theme, with the choices of a field open">
@@ -89,6 +89,8 @@ chmod +x Velina-*.AppImage
 | --- | --- |
 | <kbd>Ctrl</kbd>+<kbd>O</kbd> | Open |
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd> | Save a copy, filled and turned as it is |
+| <kbd>Tab</kbd>, <kbd>Enter</kbd> | From one field or link to the next, and into it |
+| <kbd>Ctrl</kbd>+<kbd>Z</kbd>, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> | Undo and redo what was written in a form |
 | <kbd>Space</kbd>, <kbd>Page Down</kbd>, <kbd>Page Up</kbd> | Read on, and back |
 | <kbd>Ctrl</kbd>+wheel, <kbd>Ctrl</kbd>+<kbd>+</kbd>, <kbd>Ctrl</kbd>+<kbd>-</kbd> | Zoom |
 | <kbd>Ctrl</kbd>+<kbd>0</kbd>, <kbd>1</kbd>, <kbd>2</kbd> | Actual size, fit the width, whole page |

@@ -132,13 +132,16 @@ impl Velina {
                     ))
                 })
         })
-        .when(wide >= px(980.0), |row| {
+        // Where there is no room for both, turning right three times is turning left.
+        .when(wide >= px(880.0), |row| {
             row.child(line())
-                .child(
-                    self.tool("turn-left", "turn-left", w.turn_left, None, p, cx, |app, window, cx| {
-                        app.turn(false, window, cx)
-                    }),
-                )
+                .when(wide >= px(980.0), |row| {
+                    row.child(
+                        self.tool("turn-left", "turn-left", w.turn_left, None, p, cx, |app, window, cx| {
+                            app.turn(false, window, cx)
+                        }),
+                    )
+                })
                 .child(self.tool(
                     "turn-right",
                     "turn-right",

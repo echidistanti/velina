@@ -16,7 +16,7 @@ use crate::spread::{Rows, Spread};
 use crate::tone::Tone;
 use crate::turn::Turn;
 use crate::zoom::{Zoom, page_size};
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{self, Input, InputEvent, InputState};
 use gpui_kit::component::{TitleBar, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -38,6 +38,9 @@ gpui_kit::actions!(
         NextField,
         PreviousField,
         PressField,
+        NextLink,
+        PreviousLink,
+        PressLink,
         Quit,
         FullScreen,
         PageDown,
@@ -91,6 +94,12 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("shift-tab", PreviousField, Some("Field > Input")),
         KeyBinding::new("enter", PressField, Some("Field && !Input")),
         KeyBinding::new("space", PressField, Some("Field && !Input")),
+        KeyBinding::new("tab", NextLink, Some("Link")),
+        KeyBinding::new("shift-tab", PreviousLink, Some("Link")),
+        KeyBinding::new("enter", PressLink, Some("Link")),
+        // A text has its own, and leaves these to the form when it has nothing more to take back.
+        KeyBinding::new("ctrl-z", input::Undo, here),
+        KeyBinding::new("ctrl-shift-z", input::Redo, here),
         KeyBinding::new("ctrl-q", Quit, here),
         KeyBinding::new("f11", FullScreen, here),
         KeyBinding::new("pagedown", PageDown, pages),
@@ -194,6 +203,7 @@ pub struct Velina {
     password: Entity<InputState>,
     reading: reading::Reading,
     filling: forms::Filling,
+    linking: links::Linking,
     page_field: Entity<InputState>,
     /// While only the page is shown, full screen: the zoom to go back to.
     presenting: Option<Zoom>,
@@ -230,6 +240,8 @@ impl Velina {
         watching.push(reading.watch(window, cx));
         let filling = forms::Filling::new(cx);
         watching.push(cx.on_focus(&filling.focus, window, Self::enter_form));
+        let linking = links::Linking::new(cx);
+        watching.push(cx.on_focus(&linking.focus, window, Self::enter_links));
         let page_field =
             cx.new(|cx| InputState::new(window, cx).validate(|typed, _| typed.chars().all(|c| c.is_ascii_digit())));
         watching.push(
@@ -294,6 +306,7 @@ impl Velina {
             password,
             reading,
             filling,
+            linking,
             page_field,
             presenting: None,
             goto: None,
@@ -567,7 +580,7 @@ impl Velina {
         let paper = self.toned.paper(!doc.has_text());
         self.reading.want(ix);
         let marks = self.marks(ix, f32::from(width) / w, cx);
-        let links = self.links(ix, f32::from(width) / w, cx);
+        let links = self.links(ix, f32::from(width) / w, window, cx);
         let spots = self.spots(ix, f32::from(width) / w, window, cx);
         let second = self.rows.pages(self.rows.of(ix)).start != ix;
         let page = self.pages.entry(ix).or_default();
@@ -1083,6 +1096,7 @@ impl Render for Velina {
         self.lay_out(window);
         self.follow(cx);
         self.follow_field(window, cx);
+        self.follow_links(window, cx);
         let body = match &self.state {
             State::Open(doc) => {
                 let here = self.here();
@@ -1139,6 +1153,11 @@ impl Render for Velina {
             .on_action(cx.listener(|app, _: &NextField, window, cx| app.step_field(true, window, cx)))
             .on_action(cx.listener(|app, _: &PreviousField, window, cx| app.step_field(false, window, cx)))
             .on_action(cx.listener(|app, _: &PressField, window, cx| app.press_field(window, cx)))
+            .on_action(cx.listener(|app, _: &NextLink, window, cx| app.step_link(true, window, cx)))
+            .on_action(cx.listener(|app, _: &PreviousLink, window, cx| app.step_link(false, window, cx)))
+            .on_action(cx.listener(|app, _: &PressLink, window, cx| app.press_link(window, cx)))
+            .on_action(cx.listener(|app, _: &input::Undo, window, cx| app.undo(true, window, cx)))
+            .on_action(cx.listener(|app, _: &input::Redo, window, cx| app.undo(false, window, cx)))
             .on_action(cx.listener(|app, _: &FullScreen, window, cx| app.cycle_screen(window, cx)))
             .on_action(cx.listener(|app, _: &PageDown, _, cx| {
                 if app.presenting.is_some() {

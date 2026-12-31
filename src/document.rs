@@ -316,6 +316,15 @@ impl Document {
         Ok(pages)
     }
 
+    /// Puts back a form as it was, and gives the one there is.
+    pub fn refill(&mut self, before: Form) -> Option<Form> {
+        let (Ok(Some(form)), Source::Pdf { paper, .. }) = (&mut self.form, &self.source) else {
+            return None;
+        };
+        paper.change(&before);
+        Some(std::mem::replace(form, before))
+    }
+
     /// The document as it is now, to be written elsewhere. A comic is not.
     pub fn copy(&self) -> Option<Copy> {
         let Source::Pdf { paper, config, .. } = &self.source else {

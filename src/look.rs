@@ -1,5 +1,6 @@
 //! How the window looks. The greys and the shapes are those of Bollino, Stiva, Pressa and RenameBot; the teal is Velina's.
 
+use crate::tone::Tone;
 use gpui_kit::base::A11yDisabledExt as _;
 use gpui_kit::component::{ActiveTheme as _, Theme, ThemeMode, TitleBar, tooltip::Tooltip};
 use gpui_kit::prelude::*;
@@ -125,7 +126,8 @@ pub fn apply(dark: bool, zoom: f32, cx: &mut App) {
         t.window_border = p.line;
         t.input = p.edge;
         t.ring = p.accent;
-        t.caret = p.text;
+        // Seen on a white page in a dark window, and on a dark page in a light one.
+        t.caret = rgb(0x2a958a).into();
         t.selection = p.fill.opacity(if dark { 0.55 } else { 0.25 });
         t.muted = p.hover;
         t.muted_foreground = p.muted;
@@ -307,6 +309,11 @@ pub fn caption_button(
             )
             .size_full(),
         )
+}
+
+/// The mark of what the keyboard is on, over a page: a page has its own light, whatever the window has.
+pub fn on_page(tone: Tone) -> Hsla {
+    rgb(if tone == Tone::Night { 0x7fd4c9 } else { 0x0d625b }).into()
 }
 
 /// The outline of what is picked out, on something with a ground of its own. A shadow, so it takes no room and moves nothing.

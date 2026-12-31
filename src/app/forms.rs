@@ -1,13 +1,16 @@
 //! Filling the form of a PDF on its pages, and saving the copy.
 
 use super::*;
-use crate::forms::{Barred, Refusal, Spot, Unsaved, beside, letters};
+use crate::forms::{Barred, Form, Refusal, Spot, Unsaved, beside, letters};
 use crate::look::{control, icon};
 use gpui_kit::component::input::{Textarea, TextareaState};
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::{Bounds, DismissEvent, Div, Focusable, MouseButton, Point, Toggled, anchored, deferred, point};
 use pdfcraft_forms::{Field, FieldKind, FieldValue, flags};
 use std::path::Path;
+
+/// How many changes to a form can be undone.
+const UNDONE: usize = 50;
 
 /// Where the text of a field is typed.
 enum Editor {
@@ -62,9 +65,13 @@ pub struct Filling {
     settling: Vec<Settling>,
     /// How many times each page has changed.
     editions: HashMap<usize, u32>,
-    /// How many times anything has, and how many had when the copy was last saved.
+    /// The form after each change has a number of its own: the one it has now, the one last saved, and the last given.
     edits: u32,
     saved: u32,
+    given: u32,
+    /// The form as it was, to undo, and as it was going to be, to redo.
+    before: Vec<(u32, Form)>,
+    after: Vec<(u32, Form)>,
     /// The question before closing is on screen.
     asking: bool,
     /// The window closes once the copy is saved.
@@ -87,6 +94,9 @@ impl Filling {
             editions: HashMap::new(),
             edits: 0,
             saved: 0,
+            given: 0,
+            before: Vec::new(),
+            after: Vec::new(),
             asking: false,
             closing: false,
             saving: false,
@@ -163,10 +173,18 @@ impl Velina {
             return None;
         };
         let (spot, _) = doc.form()?.at(ix)?;
-        let sheets = self.sheets(self.rows.of(spot.page))?;
-        let (_, sheet) = sheets.into_iter().find(|(page, _)| *page == spot.page)?;
-        let scale = f32::from(sheet.size.width) / doc.pages.get(spot.page)?.0;
-        let [x0, y0, x1, y1] = doc.seen(spot.page, spot.rect).map(|v| px(v * scale));
+        self.bounds_of(spot.page, spot.rect)
+    }
+
+    /// Where a part of a page is in the window, if its row is laid out.
+    fn bounds_of(&self, page: usize, rect: [f32; 4]) -> Option<Bounds<Pixels>> {
+        let State::Open(doc) = &self.state else {
+            return None;
+        };
+        let sheets = self.sheets(self.rows.of(page))?;
+        let (_, sheet) = sheets.into_iter().find(|(ix, _)| *ix == page)?;
+        let scale = f32::from(sheet.size.width) / doc.pages.get(page)?.0;
+        let [x0, y0, x1, y1] = doc.seen(page, rect).map(|v| px(v * scale));
         let from = sheet.origin + point(x0, y0);
         Some(Bounds::new(from, gpui_kit::size(x1 - x0, y1 - y0)))
     }
@@ -395,7 +413,7 @@ impl Velina {
         }
     }
 
-    fn in_view(&self, row: usize) -> bool {
+    pub(super) fn in_view(&self, row: usize) -> bool {
         let top = self.list.logical_scroll_top();
         let by = self.tops.get(top.item_ix).copied().unwrap_or(0.0) + f32::from(top.offset_in_item);
         match (self.tops.get(row), self.tops.get(row + 1)) {
@@ -406,22 +424,26 @@ impl Velina {
 
     /// Brings a field into view, if it is not there already.
     fn show_spot(&mut self, ix: usize) {
+        if let State::Open(doc) = &self.state
+            && let Some((spot, _)) = doc.form().and_then(|form| form.at(ix))
+        {
+            let (page, rect) = (spot.page, spot.rect);
+            self.show(page, rect);
+        }
+    }
+
+    /// Brings a part of a page into view, if it is not there already.
+    pub(super) fn show(&mut self, page: usize, rect: [f32; 4]) {
         let State::Open(doc) = &self.state else {
             return;
         };
-        let Some((page, rect)) = doc
-            .form()
-            .and_then(|form| form.at(ix))
-            .map(|(s, _)| (s.page, doc.seen(s.page, s.rect)))
-        else {
-            return;
-        };
+        let turned = doc.seen(page, rect);
         let view = self.list.viewport_bounds();
-        let seen = self.spot_bounds(ix).is_some_and(|b| {
+        let seen = self.bounds_of(page, rect).is_some_and(|b| {
             b.top() >= view.top() && b.bottom() <= view.bottom() && b.left() >= view.left() && b.right() <= view.right()
         });
         if !seen {
-            self.bring(page, rect);
+            self.bring(page, turned);
         }
     }
 
@@ -540,6 +562,7 @@ impl Velina {
         let State::Open(doc) = &mut self.state else {
             return Ok(());
         };
+        let was = doc.form().cloned();
         let pages = doc.fill(ix, &value).map_err(|why| match why {
             Refusal::Number { comma } => w.form_number.replace('#', if comma { "12,50" } else { "12.50" }).into(),
             Refusal::Like(like) => {
@@ -556,11 +579,15 @@ impl Velina {
             Refusal::Between(None, None) | Refusal::Other => SharedString::from(w.form_refused),
         })?;
         let undrawn = doc.form().and_then(|form| form.undrawn(ix));
-        self.filling.edits += 1;
-        for &page in &pages {
-            *self.filling.editions.entry(page).or_default() += 1;
-            self.ask_small(page, window);
+        let filling = &mut self.filling;
+        filling.before.extend(was.map(|was| (filling.edits, was)));
+        if filling.before.len() > UNDONE {
+            filling.before.remove(0);
         }
+        filling.after.clear();
+        filling.given += 1;
+        filling.edits = filling.given;
+        self.redraw(&pages, window);
         if let FieldValue::Text(text) = value
             && let State::Open(doc) = &self.state
             && let Some((spot, field)) = doc.form().and_then(|form| form.at(ix))
@@ -587,6 +614,50 @@ impl Velina {
         Ok(())
     }
 
+    fn redraw(&mut self, pages: &[usize], window: &Window) {
+        for &page in pages {
+            *self.filling.editions.entry(page).or_default() += 1;
+            self.ask_small(page, window);
+        }
+    }
+
+    pub(super) fn may_undo(&self) -> bool {
+        !self.filling.before.is_empty()
+    }
+
+    /// Takes back the last thing written in the form, or puts it back, and goes where it was.
+    pub(super) fn undo(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.commit(window, cx) {
+            return;
+        }
+        let State::Open(doc) = &mut self.state else {
+            return;
+        };
+        let filling = &mut self.filling;
+        let (from, to) = if back {
+            (&mut filling.before, &mut filling.after)
+        } else {
+            (&mut filling.after, &mut filling.before)
+        };
+        let Some((number, form)) = from.pop() else {
+            return;
+        };
+        let Some(was) = doc.refill(form.clone()) else {
+            return;
+        };
+        let (at, pages) = form.changes(&was);
+        to.push((filling.edits, was));
+        filling.edits = number;
+        filling.settling.clear();
+        self.redraw(&pages, window);
+        if let Some(at) = at {
+            self.filling.at = Some(at);
+            self.show_spot(at);
+            self.filling.focus.focus(window, cx);
+        }
+        cx.notify();
+    }
+
     /// The fields of a page, over its picture.
     pub(super) fn spots(&self, page: usize, scale: f32, window: &Window, cx: &App) -> Vec<AnyElement> {
         let State::Open(doc) = &self.state else {
@@ -597,6 +668,9 @@ impl Velina {
         };
         let p = pal(cx);
         let f = &self.filling;
+        // One writes on the page, not on the window: in a dark window the page is still white.
+        let paper: gpui_kit::Hsla = rgb(self.toned.paper(false)).into();
+        let ink: gpui_kit::Hsla = rgb(if self.toned == Tone::Night { 0xd8d8d8 } else { 0x1c1e20 }).into();
         let first = form.spots.partition_point(|s| s.page < page);
         let mut out = Vec::new();
         for ix in first..form.spots.len() {
@@ -619,6 +693,7 @@ impl Velina {
                         let input = Input::new(state)
                             .aria_label(called(field))
                             .appearance(false)
+                            .text_color(ink)
                             .px(px(3.0))
                             .py(px(0.0))
                             .text_size(size);
@@ -628,6 +703,7 @@ impl Velina {
                         let input = Textarea::new(state)
                             .aria_label(called(field))
                             .appearance(false)
+                            .text_color(ink)
                             .px(px(3.0))
                             .py(px(2.0))
                             .text_size(size);
@@ -657,7 +733,7 @@ impl Velina {
                         .h(tall)
                         .key_context("Field")
                         .cursor_text()
-                        .bg(p.field)
+                        .bg(paper)
                         .shadow(look::ring(p))
                         .child(field)
                         .children(error)
@@ -697,12 +773,12 @@ impl Velina {
                         .overflow_hidden()
                         .px(px(3.0))
                         .py(px(if lines { 2.0 } else { 0.0 }))
-                        .bg(p.field)
-                        .child(div().text_size(size).text_color(p.text).child(words)),
+                        .bg(paper)
+                        .child(div().text_size(size).text_color(ink).child(words)),
                     // Faint, not to hide what is on the page.
                     None => s.bg(p.accent.opacity(0.12)).hover(move |s| s.bg(p.accent.opacity(0.2))),
                 })
-                .when(ring, |s| s.border_2().border_color(p.accent))
+                .when(ring, |s| s.border_2().border_color(look::on_page(self.toned)))
                 .when(stop, |s| s.track_focus(&f.focus).key_context("Field"))
                 .when_some(field.tooltip.clone(), |s, tip| s.tooltip(look::tip(tip)));
             out.push(el.into_any_element());

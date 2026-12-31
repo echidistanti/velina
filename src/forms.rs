@@ -177,6 +177,19 @@ impl Form {
         Ok(pages)
     }
 
+    /// The first place where the two are filled differently, and the pages that look different.
+    pub fn changes(&self, other: &Self) -> (Option<usize>, Vec<usize>) {
+        let differs = |field: usize| self.fields.get(field) != other.fields.get(field);
+        let first = self.spots.iter().position(|spot| differs(spot.field));
+        let mut pages: Vec<usize> = (0..self.fields.len())
+            .filter(|&field| differs(field))
+            .flat_map(|field| self.fields[field].widgets.iter().filter_map(|w| w.page))
+            .collect();
+        pages.sort_unstable();
+        pages.dedup();
+        (first, pages)
+    }
+
     /// A letter written in the field that its font does not have.
     pub fn undrawn(&self, spot: usize) -> Option<char> {
         let (_, field) = self.at(spot)?;
@@ -484,6 +497,15 @@ mod tests {
         let mut plain = copy(&form, Turn::default().right());
         plain.form = None;
         assert_eq!(turned(plain, "plain.pdf"), [90, 90]);
+    }
+
+    #[test]
+    fn what_changes_between_two_forms_is_told() {
+        let before = read(&file());
+        let mut after = before.clone();
+        assert_eq!(before.changes(&after), (None, vec![]));
+        write(&mut after, "place", "Napoli").expect("some text");
+        assert_eq!(before.changes(&after), (Some(spot(&before, "place", 0)), vec![1]));
     }
 
     #[test]

@@ -255,7 +255,7 @@ impl Velina {
 
     /// Escape: leaves the field being filled, or the presentation, or the search, or full screen, or lets the selection go.
     pub(super) fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.dismiss_form(window, cx) {
+        if self.dismiss_form(window, cx) || self.dismiss_link(window, cx) {
             return;
         }
         if self.presenting.is_some() {
@@ -283,6 +283,10 @@ impl Velina {
             self.reading.selection = None;
         }
         cx.notify();
+    }
+
+    pub(super) fn unselect(&mut self) {
+        self.reading.selection = None;
     }
 
     pub(super) fn selecting(&self) -> bool {
@@ -476,6 +480,8 @@ impl Velina {
         }
         // So that Ctrl+C copies from the pages, not from the field to find.
         self.focus.focus(window, cx);
+        // Or a link under the pointer would take the keyboard.
+        window.prevent_default();
         let Some(at) = self.letter_at(event.position) else {
             self.reading.selection = None;
             cx.notify();
