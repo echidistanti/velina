@@ -789,7 +789,7 @@ fn segments(
             .aria_toggled(if on { Toggled::True } else { Toggled::False })
             .h(u(28.0))
             .px(u(8.0))
-            .flex_grow()
+            .flex_grow(1.0)
             .flex()
             .items_center()
             .justify_center()
