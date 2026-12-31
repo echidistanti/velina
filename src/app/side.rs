@@ -10,7 +10,7 @@ use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, Context, CursorStyle, FontWeight, MouseButton, MouseMoveEvent, RenderImage, Role, ScrollStrategy,
-    SharedString, UniformListScrollHandle, Window, div, img, px, uniform_list,
+    SharedString, UniformListScrollHandle, Window, div, img, uniform_list,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::hash_map::Entry;

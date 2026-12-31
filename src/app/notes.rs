@@ -1561,7 +1561,7 @@ impl Velina {
         // Another program may have written in a size that is not among these.
         let smaller = SIZES.into_iter().rev().map(|s| s as f32).find(|s| *s < size - 0.4);
         let bigger = SIZES.into_iter().map(|s| s as f32).find(|s| *s > size + 0.4);
-        let mut step = |ix: usize, sign: &'static str, name: &'static str, to: Option<f32>| {
+        let step = |ix: usize, sign: &'static str, name: &'static str, to: Option<f32>| {
             let app = cx.entity().downgrade();
             let el = button(ix, name, false).child(icon(sign, 15.0, p.text));
             press(el, to.is_some(), Some(name.into()), move |_, window, cx| {
