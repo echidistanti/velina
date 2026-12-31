@@ -5,6 +5,7 @@ use crate::draft::{Draft, beside};
 use crate::look::{control, icon};
 use crate::notes::{self, COLOURS, Kind, LETTERS, New, Note, Point, ROOM, RUBBER, Rect, STICKY, THICK};
 use gpui_kit::component::input::{Textarea, TextareaState};
+use gpui_kit::component::{Sizable as _, Size};
 use gpui_kit::{
     CursorStyle, Focusable, MouseButton, UniformListScrollHandle, anchored, canvas, deferred, point, uniform_list,
 };
@@ -12,6 +13,8 @@ use std::ops::Range;
 
 /// How wide the box of a note is.
 const BOX: f32 = 288.0;
+/// The room the smallest text field of the library leaves on each side.
+const INSET: f32 = 4.0;
 /// How wide the words on a page can be, in points.
 const WIDEST_WORDS: f32 = 320.0;
 /// The lines of a drawing made without stopping are one note.
@@ -897,19 +900,23 @@ impl Velina {
                 let field = Textarea::new(state)
                     .aria_label(self.words.kind_words)
                     .appearance(false)
+                    // The library's own room is then this on the sides, and none above and below.
+                    .with_size(Size::XSmall)
                     .text_color(ink)
-                    .px(px(ROOM * scale))
-                    .py(px(ROOM * scale))
+                    .px(px(0.0))
+                    .py(px(0.0))
                     .text_size(px((LETTERS * scale).max(6.0)));
                 let field = div()
-                    .w(px((self.room_for_words(page, at) + 2.0 * ROOM) * scale))
+                    .w(px(self.room_for_words(page, at) * scale + 2.0 * INSET))
                     .key_context("Note")
                     .occlude()
                     .cursor_text()
-                    .bg(paper.opacity(0.85))
+                    .bg(paper)
                     .shadow(look::ring(p))
                     .child(field);
-                let el = div().absolute().left(px(x * scale)).top(px(y * scale));
+                // The letters are where they will stay.
+                let left = px((x + ROOM) * scale - INSET);
+                let el = div().absolute().left(left).top(px((y + ROOM) * scale));
                 vec![el.child(deferred(field)).into_any_element()]
             }
             _ => Vec::new(),
@@ -956,8 +963,8 @@ impl Velina {
         let field = Textarea::new(state)
             .aria_label(kind_name(kind, &w))
             .readonly(!open)
-            .px(u(8.0))
-            .py(u(6.0))
+            .px(px(0.0))
+            .py(px(0.0))
             .rounded(u(8.0))
             .bg(p.field)
             .text_size(u(13.5));

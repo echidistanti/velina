@@ -157,6 +157,22 @@ import -window root "$out/38-turned.png"
 xdotool key Escape; xdotool key ctrl+shift+s; sleep 4; xdotool key ctrl+q; wait $pid || true
 rotated="$(python3 -c "import sys, pypdf; print([p.rotation for p in pypdf.PdfReader(sys.argv[1]).pages])" "$forms/turned rotated.pdf" || true)"; echo "$rotated"
 
+# Notes: marked, commented, drawn, written in the file itself, and read by a program that is not Velina.
+cp tests/data/sample.pdf "$forms/noted.pdf"
+"$app" "$forms/noted.pdf" >> "$out/log.txt" 2>&1 & pid=$!; sleep 10
+xdotool windowactivate --sync "$(xdotool search --onlyvisible --class velina | head -1)" || true
+xdotool mousemove 137 280 mousedown 1; sleep 0.5; xdotool mousemove 300 280; sleep 0.5; xdotool mousemove 480 280 mouseup 1; sleep 2
+import -window root "$out/41-offered.png"
+xdotool key h; sleep 2; xdotool mousemove 200 280 click 1; sleep 1; xdotool type --delay 60 "mine"; sleep 1
+import -window root "$out/42-note.png"
+xdotool key Escape; sleep 1; xdotool key d; sleep 1
+xdotool mousemove 200 700 mousedown 1; sleep 0.3; xdotool mousemove 300 720; sleep 0.3; xdotool mousemove 400 740 mouseup 1; sleep 3
+xdotool key Escape; sleep 1; xdotool key ctrl+s; sleep 3
+import -window root "$out/43-saved.png"
+xdotool key ctrl+q; wait $pid || true
+cmp -n "$(stat -c %s tests/data/sample.pdf)" tests/data/sample.pdf "$forms/noted.pdf"
+noted="$(python3 -c "import sys, pypdf; print([(a.get_object()['/Subtype'], a.get_object().get('/Contents')) for p in pypdf.PdfReader(sys.argv[1]).pages for a in p.get('/Annots') or [] if a.get_object()['/Subtype'] != '/Popup'])" "$forms/noted.pdf" || true)"; echo "$noted"
+
 # A link to a note half way down the last page, and back.
 "$app" "$PWD/tests/data/links.pdf" >> "$out/log.txt" 2>&1 & pid=$!; sleep 10
 xdotool windowactivate --sync "$(xdotool search --onlyvisible --class velina | head -1)" || true
@@ -199,6 +215,7 @@ echo "left behind: $(ls -d /tmp/velina-*/ 2> /dev/null | grep -v velina-home || 
 
 # Last, so that the pictures are all there to look at.
 grep -q "line 3" <<< "$copied"
+grep -q "'/Highlight', 'mine'" <<< "$noted"; grep -q "'/Ink'" <<< "$noted"
 test "$closed" = "[2]"
 test "$followed" = "[2]"
 test "$rotated" = "[90, 90, 90]"

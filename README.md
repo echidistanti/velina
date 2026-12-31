@@ -2,7 +2,7 @@
 
 <h1 align="center">Velina</h1>
 
-<p align="center"><b>A PDF and comic reader for Linux that only reads.</b><br>
+<p align="center"><b>A PDF and comic reader for Linux, to read and to study with.</b><br>
 Written in Rust. <i>Velina</i> is Italian for tissue paper: so thin that you see through it.</p>
 
 <p align="center">
@@ -40,9 +40,19 @@ Written in Rust. <i>Velina</i> is Italian for tissue paper: so thin that you see
     <td align="center" width="25%"><h3>3</h3>formats<br><sub>PDF, CBZ and CBR</sub></td>
     <td align="center" width="25%"><h3>3</h3>lights for the page<br><sub>normal, sepia and night</sub></td>
     <td align="center" width="25%"><h3>1</h3>key for the page alone<br><sub>F5, for a presentation</sub></td>
-    <td align="center" width="25%"><h3>0</h3>changes to your files<br><sub>what you save is always a copy</sub></td>
+    <td align="center" width="25%"><h3>7</h3>tools for your notes<br><sub>and they stay in the PDF</sub></td>
   </tr>
 </table>
+
+## Notes that stay in the PDF
+
+Select some text and pick a colour: it is highlighted. Underline, strike out, leave a comment, write on the page, draw by hand, and take it back with the eraser or with <kbd>Ctrl</kbd>+<kbd>Z</kbd>. <kbd>Ctrl</kbd>+<kbd>S</kbd> writes it all in the file, as any other PDF program reads it.
+
+The notes are listed in the column on the left, one press away from their page, and *Export the notes* puts them in a Markdown file: page by page, the phrases you marked and what you said of them.
+
+<p align="center">
+  <img src="docs/noted.png" width="80%" alt="A page with highlighted lines, the box of a comment open, and the list of the notes on the left">
+</p>
 
 ## Forms, filled on the page
 
@@ -66,9 +76,11 @@ Type where the form wants it, go on with <kbd>Tab</kbd>, undo with <kbd>Ctrl</kb
 
 ## How it treats your files
 
-Velina never writes in the file you open. *Save as* makes a new one, reads it back, and only then puts it in its place; it refuses to go over the original. Links that would open a file of the computer or start a program do nothing.
+Only your notes go in the file you open, and only when you press <kbd>Ctrl</kbd>+<kbd>S</kbd>: they are added after what is already there, which stays as it was to the last byte. If another program has changed the file in the meantime, Velina does not write over it. What you write in a form always goes in a copy, and so do notes on a signed PDF. Everything saved is read back before it takes its place.
 
-What it does not do: notes, signatures, printing. In forms it does not run JavaScript, so sums and formats made with the usual functions work and scripts of the author's own do not. Forms made for Adobe Reader alone (dynamic XFA) cannot be filled. Filling or turning a signed PDF may make its signature invalid in the copy.
+Notes carry no name unless you give one, in the menu. Where the author of a PDF does not allow comments, Velina says so and leaves it alone. Links that would open a file of the computer or start a program do nothing.
+
+What it does not do: change the text or the pages, sign, print (printing is next). In forms it does not run JavaScript, so sums and formats made with the usual functions work and scripts of the author's own do not. Forms made for Adobe Reader alone (dynamic XFA) cannot be filled. Filling or turning a signed PDF may make its signature invalid in the copy.
 
 ## Install
 
@@ -88,9 +100,13 @@ chmod +x Velina-*.AppImage
 | | |
 | --- | --- |
 | <kbd>Ctrl</kbd>+<kbd>O</kbd> | Open |
-| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd> | Save a copy, filled and turned as it is |
+| <kbd>Ctrl</kbd>+<kbd>S</kbd> | Save the notes in the file |
+| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd> | Save a copy, noted, filled and turned as it is |
+| <kbd>F6</kbd> | The tools for the notes |
+| <kbd>H</kbd>, <kbd>U</kbd>, <kbd>K</kbd> | Highlight, underline, strike out: the text selected, or what you drag over next |
+| <kbd>N</kbd>, <kbd>T</kbd>, <kbd>D</kbd>, <kbd>E</kbd> | Comment, write on the page, draw, erase; <kbd>Esc</kbd> puts the tool down |
 | <kbd>Tab</kbd>, <kbd>Enter</kbd> | From one field or link to the next, and into it |
-| <kbd>Ctrl</kbd>+<kbd>Z</kbd>, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> | Undo and redo what was written in a form |
+| <kbd>Ctrl</kbd>+<kbd>Z</kbd>, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> | Undo and redo what was written, in the notes and in a form |
 | <kbd>Space</kbd>, <kbd>Page Down</kbd>, <kbd>Page Up</kbd> | Read on, and back |
 | <kbd>Ctrl</kbd>+wheel, <kbd>Ctrl</kbd>+<kbd>+</kbd>, <kbd>Ctrl</kbd>+<kbd>-</kbd> | Zoom |
 | <kbd>Ctrl</kbd>+<kbd>0</kbd>, <kbd>1</kbd>, <kbd>2</kbd> | Actual size, fit the width, whole page |
@@ -99,7 +115,7 @@ chmod +x Velina-*.AppImage
 | <kbd>Ctrl</kbd>+<kbd>R</kbd>, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>R</kbd> | Rotate right, rotate left |
 | <kbd>Ctrl</kbd>+<kbd>F</kbd>, <kbd>F3</kbd>, <kbd>Shift</kbd>+<kbd>F3</kbd> | Find, next match, previous match |
 | <kbd>Alt</kbd>+<kbd>←</kbd>, <kbd>Alt</kbd>+<kbd>→</kbd> | Back and forward between jumps |
-| <kbd>F9</kbd> | Contents and thumbnails |
+| <kbd>F9</kbd> | Thumbnails, contents and notes |
 | <kbd>F11</kbd>, twice | Full screen, then the page alone |
 | <kbd>F5</kbd> | The page alone at once |
 
@@ -119,7 +135,7 @@ sudo apt install libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb
 
 ## Acknowledgements
 
-Pages are drawn, and forms are filled, by the engine of [PdfCraft](https://github.com/storytold/pdfcraft): see [NOTICE](NOTICE). The window is made with [GPUI](https://www.gpui.rs).
+Pages are drawn, notes written and forms filled by the engine of [PdfCraft](https://github.com/storytold/pdfcraft): see [NOTICE](NOTICE). The window is made with [GPUI](https://www.gpui.rs).
 
 ## Author & License
 

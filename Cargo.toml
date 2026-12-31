@@ -3,7 +3,7 @@ name = "velina"
 version = "0.2.0"
 edition = "2024"
 rust-version = "1.95"
-description = "A minimal PDF and comic reader for Linux"
+description = "A PDF and comic reader for Linux, to read and to study with"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/echidistanti/velina"
 
