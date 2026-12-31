@@ -501,26 +501,28 @@ fn boxed(words: &str, face: Face, letters: f64, wide: f64) -> (f64, f64) {
     (inner + room, appearance::text_lines_height(&lines, letters) + room)
 }
 
-fn letter(cos: &mut Cos, page: usize, index: usize, face: Face, size: f64, meta: &Meta) -> Result<(), AnnotError> {
+/// Writes down the letters of a note, to be drawn anew with them.
+fn in_letters(cos: &mut Cos, page: usize, index: usize, face: Face, size: f64) -> Result<(), AnnotError> {
     let missing = AnnotError::NoSuchAnnotation { page, index };
     let place = reference(cos, &annot::page_refs(cos)?, page, index).ok_or(missing)?;
     cos.update_dict(place, |note| {
         let look = note.get(b"DA").and_then(Object::as_string).map(PdfString::to_text);
-        // "0 0 1 rg /Helv 12 Tf": the word before the size is the one to change.
+        // "0 0 1 rg /Helv 12 Tf": the two words before the last are the ones to change.
         let mut look: Vec<String> = look.unwrap_or_default().split_whitespace().map(str::to_owned).collect();
         let name = look
             .iter()
             .position(|word| word == "Tf")
             .and_then(|at| at.checked_sub(2));
-        if let Some(name) = name.and_then(|at| look.get_mut(at)) {
+        if let Some([name, high, ..]) = name.and_then(|at| look.get_mut(at..)) {
             *name = format!("/{}", face.code());
+            *high = format!("{size:.3}");
         }
         note.set(b"DA".to_vec(), PdfString::text(&look.join(" ")));
         // These say the same in other words, and are written again with the size.
         note.remove(b"DS");
         note.remove(b"RC");
     })?;
-    annot::set_font_size(cos, page, index, size, meta)
+    Ok(())
 }
 
 /// A letter that cannot be drawn among what is written on a page: there, "?" would be seen.
@@ -637,7 +639,9 @@ impl Draft {
         self.change(|cos, meta| {
             let index = annot::add_annotation(cos, &new, meta)?;
             if let Some((face, size)) = lettered.filter(|(face, _)| *face != Face::Sans) {
-                letter(cos, page, index, face, f64::from(size) * unit, meta)?;
+                let size = f64::from(size) * unit;
+                in_letters(cos, page, index, face, size)?;
+                annot::set_font_size(cos, page, index, size, meta)?;
             }
             Ok(index)
         })
@@ -652,9 +656,12 @@ impl Draft {
         let [x, y, ..] = note.rect;
         let rect = user_rect([x, y, x + w as f32, y + h as f32], &sheet);
         self.change(|cos, meta| {
-            // As big as it needs to be: by itself a box grows, and never gets smaller.
+            let size = f64::from(size) * unit(&sheet);
+            in_letters(cos, page, index, face, size)?;
+            // Only then as big as it needs to be: measured in the old ones, a line may not fit, and by itself a box
+            // grows but never gets smaller.
             annot::set_rect(cos, page, index, rect, meta)?;
-            letter(cos, page, index, face, f64::from(size) * unit(&sheet), meta)
+            annot::set_font_size(cos, page, index, size, meta)
         })
     }
 
