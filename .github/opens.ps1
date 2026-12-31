@@ -7,7 +7,8 @@ $exe = "$env:LOCALAPPDATA\Programs\Velina\velina.exe"
 $env:VELINA_HOME = "$env:TEMP\velina-home"
 
 # A printer that writes a PDF where it is told, without asking.
-$printed = "$env:TEMP\printed.pdf"
+New-Item -ItemType Directory -Force C:\printed | Out-Null
+$printed = "C:\printed\printed.pdf"
 Get-WindowsOptionalFeature -Online -FeatureName Printing-PrintToPDFServices-Features | Format-List State
 Enable-WindowsOptionalFeature -Online -NoRestart -FeatureName Printing-PrintToPDFServices-Features | Out-Null
 Add-PrinterPort -Name $printed
@@ -39,7 +40,11 @@ Start-Sleep 1
 Keys "^f" 1; Keys "line 7" 4; Picture "2-found"; Keys "{ESC}" 1
 Keys "{F9}" 3; Picture "3-column"; Keys "{F9}" 1
 Keys "^p" 15; Picture "4-print"
-Keys "{ENTER}" 25; Picture "5-printed"
+Keys "{ENTER}" 4; Picture "5-printed"
+Get-PrintJob -PrinterName "Velina test" | Format-List
+Start-Sleep 20
+Get-PrintJob -PrinterName "Velina test" | Format-List
+Get-ChildItem C:\printed
 Keys "{F11}" 4; Picture "6-full-screen"; Keys "{F11}" 4; Keys "{RIGHT}" 3; Picture "7-page-alone"; Keys "{ESC}" 4
 Keys "^{+}" 3; Picture "8-back"
 Keys "^q" 4
@@ -54,7 +59,10 @@ Start-Sleep 8
 Picture "9-recent"
 Stop-Process $p
 
-if (-not (Test-Path $printed)) { throw "Nothing was printed" }
+if (-not (Test-Path $printed)) {
+  Get-WinEvent -LogName Microsoft-Windows-PrintService/Admin -MaxEvents 10 -ErrorAction SilentlyContinue | Format-List TimeCreated, Message
+  throw "Nothing was printed"
+}
 Copy-Item $printed opened\printed.pdf
 pip install --quiet pypdf
 $text = python -c "import sys, pypdf; r = pypdf.PdfReader(sys.argv[1]); print(len(r.pages), [round(float(v)) for v in r.pages[0].mediabox[2:]], 'line 7' in r.pages[0].extract_text())" $printed
