@@ -497,7 +497,12 @@ fn boxed(words: &str, face: Face, letters: f64, wide: f64) -> (f64, f64) {
         .fold(letters, f64::max);
     // A little more than they take, or the last word would go on a line of its own.
     let inner = (longest + 0.5).min((wide - room).max(letters));
-    let lines = appearance::wrap(words, letters, inner);
+    // The engine divides the lines as if they were in its own letters: where they all fit, there is nothing to divide.
+    let lines: Vec<String> = if inner > longest {
+        words.lines().map(str::to_owned).collect()
+    } else {
+        appearance::wrap(words, letters, inner)
+    };
     (inner + room, appearance::text_lines_height(&lines, letters) + room)
 }
 
@@ -881,7 +886,7 @@ mod tests {
         for page in [0, 1] {
             let mut draft = read(&path);
             let new = New::Words([100.0, 300.0], 200.0, Face::Sans, 24.0);
-            let at = draft.note(page, new, 0, "two words", "").expect("made");
+            let at = draft.note(page, new, 0, "Testo libero", "").expect("made");
             let big = draft.find(page, at).expect("it is there").rect;
             draft.letter(page, at, Face::Mono, 10.0, 200.0).expect("changed");
             draft.shift(page, at, [30.0, -50.0]).expect("moved");
