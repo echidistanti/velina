@@ -304,6 +304,7 @@ fn shape(cos: &Cos, page: &Page, one: &Dict, notes: bool) -> Option<(Stream, [f6
     const HIDDEN: i64 = 2;
     const PRINT: i64 = 4;
     const NO_ROTATE: i64 = 16;
+    const NO_VIEW: i64 = 32;
     let get = |key: &[u8]| one.get(key).map(|value| cos.resolve(value));
     let flags = get(b"F").and_then(|f| f.as_int()).unwrap_or(0);
     let kind = get(b"Subtype")?;
@@ -314,7 +315,9 @@ fn shape(cos: &Cos, page: &Page, one: &Dict, notes: bool) -> Option<(Stream, [f6
         // An answer to another note is not seen on the page.
         _ => notes && (!one.contains(b"IRT") || get(b"RT").is_some_and(|rt| rt.as_name() == Some(b"Group"))),
     };
-    if !wanted || flags & PRINT == 0 || flags & HIDDEN != 0 {
+    // A note seen on the screen is expected on the paper too, even where the program that made it did not say so.
+    let note = !matches!(kind, b"Widget" | b"Link") && flags & NO_VIEW == 0;
+    if !wanted || flags & HIDDEN != 0 || (flags & PRINT == 0 && !note) {
         return None;
     }
     let looks = get(b"AP")?;
