@@ -1153,8 +1153,10 @@ impl Render for Velina {
         let w = self.words;
         // What the keyboard was on may be gone once this is drawn, such as a button there is no more room for: then no key
         // would do anything.
-        cx.on_next_frame(window, |app, window, cx| {
-            if !app.focus.contains_focused(window, cx) {
+        let on = window.focused(cx);
+        cx.on_next_frame(window, move |app, window, cx| {
+            // What has it only since then is still to be drawn.
+            if window.focused(cx) == on && !app.focus.contains_focused(window, cx) {
                 app.focus.focus(window, cx);
             }
         });
