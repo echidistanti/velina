@@ -76,7 +76,7 @@ pub fn menu_bar(cx: &mut App) {
             MenuItem::action(bare(w.turn_right), TurnRight),
             MenuItem::action(w.light_next, NextLight),
             line(),
-            MenuItem::action(bare(w.full_screen), FullScreen),
+            // The system adds full screen by itself.
             MenuItem::action(bare(w.present), Present),
         ]),
         Menu::new(w.menu_go).items([
