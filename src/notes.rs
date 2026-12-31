@@ -296,6 +296,12 @@ fn reference(cos: &Cos, pages: &[ObjRef], page: usize, index: usize) -> Option<O
     notes.as_array()?.get(index)?.as_ref()
 }
 
+fn place_of(cos: &Cos, pages: &[ObjRef], page: usize, note: ObjRef) -> Option<usize> {
+    let page = cos.get(*pages.get(page)?);
+    let notes = cos.resolve(page.as_dict()?.get(b"Annots")?);
+    notes.as_array()?.iter().position(|one| one.as_ref() == Some(note))
+}
+
 /// The notes of the file, down the pages. The answers go with what they answer to.
 pub fn list(cos: &Cos, sheets: &[PageInfo]) -> Vec<Note> {
     let all = annot::summaries(cos);
@@ -544,9 +550,11 @@ pub fn undrawn(words: &str) -> Option<char> {
     appearance::undrawable_text(&note).map(|(_, letter)| letter)
 }
 
+/// Counts what is made here.
+static MADE: AtomicU32 = AtomicU32::new(1);
+
 /// When a change is made, and a name nobody else has for what is made.
 fn meta() -> Meta {
-    static MADE: AtomicU32 = AtomicU32::new(0);
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
     Meta {
         date: Some(pdf_date(now.as_secs() as i64)),
@@ -683,7 +691,10 @@ impl Draft {
         };
         let [ax, ay] = sheet.view_to_user_f64(0.0, 0.0);
         let [bx, by] = sheet.view_to_user_f64(f64::from(by[0]), f64::from(by[1]));
-        self.change(|cos, meta| annot::move_annotation(cos, page, index, bx - ax, by - ay, meta))
+        self.change(|cos, meta| annot::move_annotation(cos, page, index, bx - ax, by - ay, meta))?;
+        // Never the same twice, not even after going back and moving something else.
+        self.moved = MADE.fetch_add(1, Ordering::Relaxed);
+        Ok(())
     }
 
     /// Puts a picture on a page, upright as the page is seen.
@@ -743,28 +754,35 @@ impl Draft {
             .map(|&[x, y]| sheet.view_to_user_f64(f64::from(x), f64::from(y)))
             .collect();
         let reach = f64::from(RUBBER) * unit(&sheet);
-        let sheets = self.sheets.clone();
+        let pages = annot::page_refs(&self.cos).unwrap_or_default();
+        let under = |note: &&Note| match note.kind {
+            Kind::Drawing => touches(path, note.rect, RUBBER),
+            _ => note.kind.marks() && note.parts.iter().any(|&part| touches(path, part, 0.0)),
+        };
+        // shortcut: a note written straight in the list of its page has no reference, and is only deleted by its menu.
+        let victims: Vec<(ObjRef, Kind)> = self
+            .notes
+            .iter()
+            .filter(|note| note.page == page && !note.locked)
+            .filter(under)
+            .filter_map(|note| Some((reference(&self.cos, &pages, page, note.index)?, note.kind)))
+            .collect();
+        if victims.is_empty() {
+            return Ok(false);
+        }
         self.change(|cos, meta| {
             let mut rubbed = false;
-            // What goes may move the others along: each time they are looked for again.
-            'again: for _ in 0..1000 {
-                for note in list(cos, &sheets).iter().filter(|n| n.page == page && !n.locked) {
-                    let gone = if note.kind == Kind::Drawing {
-                        touches(path, note.rect, RUBBER)
-                            && annot::erase_ink(cos, page, note.index, &inner, reach, meta)?
-                    } else {
-                        let on = note.kind.marks() && note.parts.iter().any(|&part| touches(path, part, 0.0));
-                        if on {
-                            annot::delete_annotation(cos, page, note.index)?;
-                        }
-                        on
-                    };
-                    if gone {
-                        rubbed = true;
-                        continue 'again;
-                    }
+            for (victim, kind) in victims {
+                // What went before it may have moved it along.
+                let Some(index) = place_of(cos, &pages, page, victim) else {
+                    continue;
+                };
+                if kind == Kind::Drawing {
+                    rubbed |= annot::erase_ink(cos, page, index, &inner, reach, meta)?;
+                } else {
+                    annot::delete_annotation(cos, page, index)?;
+                    rubbed = true;
                 }
-                break;
             }
             Ok(rubbed)
         })
@@ -917,6 +935,36 @@ mod tests {
         draft.shift(1, at, [15.0, 25.0]).expect("moved");
         let now = draft.find(1, at).expect("it is there").rect;
         assert!(close(now, [was[0] + 15.0, was[1] + 25.0, was[2] + 15.0, was[3] + 25.0]));
+    }
+
+    #[test]
+    fn a_note_with_no_drawing_of_its_own_is_seen_where_it_is_moved() {
+        let mut draft = read(&file("noted.pdf"));
+        let paper = Paper::new(
+            Arc::new(std::fs::read(file("noted.pdf")).expect("it is there")),
+            Some(&draft),
+        );
+        let draw = |paper: &Paper| {
+            let mut renderer = PageRenderer::new(paper.latest().1, RenderConfig::default());
+            let request = RenderRequest {
+                page: 1,
+                scale: 1.0,
+                ..Default::default()
+            };
+            renderer.render(request).rgba.to_vec()
+        };
+        let before = draw(&paper);
+        let first = draft.clone();
+        let at = draft.notes.iter().find(|n| n.page == 1 && n.kind == Kind::Comment);
+        let at = at.expect("it is there").index;
+        draft.shift(1, at, [100.0, 60.0]).expect("moved");
+        paper.change(&draft);
+        let after = draw(&paper);
+        assert!(after != before);
+        // As if drawn for the first time, and the same going back.
+        assert!(after == draw(&Paper::new(Arc::default(), Some(&draft))));
+        paper.change(&first);
+        assert!(draw(&paper) == before);
     }
 
     #[test]

@@ -66,7 +66,19 @@ pub fn quit(cx: &mut App) {
     });
 }
 
+/// The pictures of the pages, and the file with its notes, are tens of megabytes that come and go. Left to itself glibc
+/// begins to keep such buffers once they are freed: with a big scan, some hundred megabytes more than are in use.
+fn give_memory_back() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    // Sound: it only sets two numbers of the allocator, before any other thread is there.
+    unsafe {
+        libc::mallopt(libc::M_MMAP_THRESHOLD, 1 << 20);
+        libc::mallopt(libc::M_TRIM_THRESHOLD, 4 << 20);
+    }
+}
+
 fn main() {
+    give_memory_back();
     let files: Vec<PathBuf> = std::env::args_os().skip(1).map(Into::into).collect();
     gpui_kit::application().with_assets(assets::Assets).run(move |cx| {
         gpui_kit::init(cx);

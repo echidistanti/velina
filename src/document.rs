@@ -9,6 +9,7 @@ use crate::tone::Tone;
 use crate::turn::Turn;
 use gpui_kit::RenderImage;
 use image::{Frame, RgbaImage};
+use pdfcraft_cos::{CosError, Document as Cos};
 use pdfcraft_forms::FieldValue;
 use pdfcraft_render::{OpenError, PageRenderer, PageText, RenderConfig, RenderRequest, RequestKind, inspect};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -65,6 +66,10 @@ const WAITING: usize = 24;
 /// Sizes of pages found out after the file was opened, before turning them.
 pub type Sizes = async_channel::Receiver<Vec<(usize, Size)>>;
 
+/// With nothing to do for so long, a thread lets go of the file as it had read it, and of what it had unpacked of it: to
+/// begin again takes a few thousandths of a second.
+const REST: Duration = Duration::from_secs(5);
+
 /// How often to look whether a page has been unpacked.
 const PAUSE: Duration = Duration::from_millis(30);
 
@@ -110,15 +115,16 @@ pub fn cover(path: &Path, width: u32) -> Cover {
             let Ok(bytes) = std::fs::read(path).map(Arc::new) else {
                 return Cover::None;
             };
-            let info = match inspect(bytes.clone(), None) {
-                Ok(info) => info,
-                Err(OpenError::NeedsPassword | OpenError::WrongPassword) => return Cover::Locked,
+            let cos = match Cos::open_with_password(bytes.clone(), None) {
+                Ok(cos) => cos,
+                Err(CosError::NeedsPassword | CosError::WrongPassword) => return Cover::Locked,
                 Err(_) => return Cover::None,
             };
             let mut renderer = PageRenderer::new(bytes, RenderConfig::default().on_screen());
-            info.pages
-                .first()
-                .and_then(|page| draw(&mut renderer, 0, width as f32 / page.width.max(1.0), true))
+            pdfcraft_model::page_at(&cos, 0).and_then(|page| {
+                let (wide, _) = page.display_size(&cos);
+                draw(&mut renderer, 0, width as f32 / (wide as f32).max(1.0), true)
+            })
         }
         Err(_) => None,
     };
@@ -479,9 +485,16 @@ impl Document {
             let mut waiting: VecDeque<Small> = VecDeque::new();
             loop {
                 if waiting.is_empty() {
-                    match inbox.recv() {
+                    match inbox.recv_timeout(REST) {
                         Ok(want) => waiting.push_back(want),
-                        Err(_) => return,
+                        Err(mpsc::RecvTimeoutError::Timeout) => {
+                            painter = None;
+                            match inbox.recv() {
+                                Ok(want) => waiting.push_back(want),
+                                Err(_) => return,
+                            }
+                        }
+                        Err(mpsc::RecvTimeoutError::Disconnected) => return,
                     }
                 }
                 waiting.extend(inbox.try_iter());
@@ -581,9 +594,16 @@ fn read(
     let mut sweep: Option<usize> = None;
     loop {
         if now.is_empty() && sweep.is_none() {
-            match inbox.recv() {
+            match inbox.recv_timeout(REST) {
                 Ok(want) => take(want, &mut now, &mut sweep),
-                Err(_) => return,
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    renderer = None;
+                    match inbox.recv() {
+                        Ok(want) => take(want, &mut now, &mut sweep),
+                        Err(_) => return,
+                    }
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => return,
             }
         }
         loop {

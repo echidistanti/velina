@@ -3,9 +3,10 @@
 
 use crate::notes::{self, Note};
 use crate::turn::Turn;
+use pdfcraft_annot::AppearanceCache;
 use pdfcraft_cos::{CosError, Document as Cos, Object, SaveOptions, pdf_date, write_incremental};
 use pdfcraft_forms::af::{Format, Validate};
-use pdfcraft_forms::{Field, FieldKind, FieldValue, FormError, flags};
+use pdfcraft_forms::{Field, FieldAppearanceCache, FieldKind, FieldValue, FormError, flags};
 use pdfcraft_render::{DocInfo, PageInfo, Xfa, inspect};
 use std::fmt::Display;
 use std::io::Write;
@@ -50,7 +51,8 @@ pub enum Refusal {
 #[derive(Clone)]
 pub struct Draft {
     pub(crate) cos: Cos,
-    fields: Vec<Field>,
+    /// Shared by all the drafts to go back to in which the form is the same.
+    fields: Arc<Vec<Field>>,
     /// In the order of the Tab key. None if there is no form, or none to be filled.
     pub spots: Arc<Vec<Spot>>,
     /// Something was written in the form.
@@ -62,6 +64,8 @@ pub struct Draft {
     pub notable: bool,
     /// Whether somebody signed it: any change to the file would undo that.
     pub signed: bool,
+    /// Another number each time a note is moved: see `Paper`.
+    pub(crate) moved: u32,
 }
 
 impl Draft {
@@ -92,12 +96,13 @@ impl Draft {
         let draft = Self {
             notable: cos.permissions().is_none_or(|p| p.annotate()),
             cos,
-            fields,
+            fields: Arc::new(fields),
             spots: Arc::new(spots),
             filled: false,
             notes: Arc::new(notes),
             sheets: Arc::new(info.pages.clone()),
             signed,
+            moved: 0,
         };
         (Some(draft), barred)
     }
@@ -202,7 +207,7 @@ impl Draft {
         pages.sort_unstable();
         pages.dedup();
         self.cos = cos;
-        self.fields = fields;
+        self.fields = Arc::new(fields);
         self.filled = true;
         Ok(pages)
     }
@@ -377,12 +382,22 @@ fn drop_xfa(cos: &mut Cos) -> Result<(), CosError> {
     Ok(())
 }
 
+/// The bytes, and after how many changes.
+struct Ready {
+    edition: u32,
+    bytes: Arc<Vec<u8>>,
+    /// What the file leaves to who opens it to draw, once drawn: with many notes that is most of the work.
+    fields: FieldAppearanceCache,
+    notes: AppearanceCache,
+    /// A note is not drawn anew when it changes place: when this is another, all of them are.
+    moved: u32,
+}
+
 /// The PDF the drawing threads read. It changes with what is written on it.
 pub struct Paper {
     /// How many times it has changed, and the last change until somebody needs its bytes.
-    next: Mutex<(u32, Option<Box<Cos>>)>,
-    /// The bytes, and after how many changes.
-    ready: Mutex<(u32, Arc<Vec<u8>>)>,
+    next: Mutex<(u32, Option<Box<Draft>>)>,
+    ready: Mutex<Ready>,
     /// The bytes of the file, for when all is undone.
     file: Arc<Vec<u8>>,
 }
@@ -392,8 +407,14 @@ impl Paper {
         // Some files leave it to who opens them to draw what is in the fields, and the notes.
         let draft = draft.filter(|draft| !draft.fields.is_empty() || !draft.notes.is_empty());
         Self {
-            next: Mutex::new((0, draft.map(|draft| Box::new(draft.cos.clone())))),
-            ready: Mutex::new((0, bytes.clone())),
+            next: Mutex::new((0, draft.map(|draft| Box::new(draft.clone())))),
+            ready: Mutex::new(Ready {
+                edition: 0,
+                bytes: bytes.clone(),
+                fields: FieldAppearanceCache::default(),
+                notes: AppearanceCache::default(),
+                moved: 0,
+            }),
             file: bytes,
         }
     }
@@ -401,7 +422,7 @@ impl Paper {
     /// Never waits for a drawing thread that is making the bytes.
     pub fn change(&self, draft: &Draft) {
         let mut next = self.next.lock().unwrap_or_else(PoisonError::into_inner);
-        *next = (next.0 + 1, Some(Box::new(draft.cos.clone())));
+        *next = (next.0 + 1, Some(Box::new(draft.clone())));
     }
 
     /// The bytes as they are now. Slow after a change: not for the thread of the window.
@@ -411,24 +432,38 @@ impl Paper {
             let mut next = self.next.lock().unwrap_or_else(PoisonError::into_inner);
             (next.0, next.1.take())
         };
-        if let Some(cos) = changed {
-            ready.0 = edition;
+        if let Some(draft) = changed {
+            let ready = &mut *ready;
+            ready.edition = edition;
             // If it cannot be drawn anew, better the pages of before than none.
-            if let Ok(bytes) = catch_unwind(AssertUnwindSafe(|| drawn(&cos))) {
-                ready.1 = bytes.map_or_else(|| self.file.clone(), Arc::new);
+            if let Ok(bytes) = catch_unwind(AssertUnwindSafe(|| ready.drawn(&draft))) {
+                ready.bytes = bytes.map_or_else(|| self.file.clone(), Arc::new);
             }
         }
-        (ready.0, ready.1.clone())
+        (ready.edition, ready.bytes.clone())
     }
 }
 
-fn drawn(cos: &Cos) -> Option<Vec<u8>> {
-    let filled = pdfcraft_forms::with_field_appearances(cos);
-    let cos = filled.as_ref().unwrap_or(cos);
-    let noted = pdfcraft_annot::with_missing_appearances(cos);
-    let cos = noted.as_ref().unwrap_or(cos);
-    let changed = filled.is_some() || noted.is_some() || cos.is_modified();
-    changed.then(|| write_incremental(cos, &SaveOptions::default()).ok())?
+impl Ready {
+    /// None if there is nothing to add to the file.
+    fn drawn(&mut self, draft: &Draft) -> Option<Vec<u8>> {
+        if self.moved != draft.moved {
+            self.notes.clear();
+            self.moved = draft.moved;
+        }
+        let cos = &draft.cos;
+        // Looking for fields goes through the whole file.
+        let filled = (!draft.fields.is_empty())
+            .then(|| pdfcraft_forms::with_field_appearances_cached(cos, &mut self.fields))
+            .flatten();
+        let cos = filled.as_ref().unwrap_or(cos);
+        let noted = (!draft.notes.is_empty())
+            .then(|| pdfcraft_annot::with_missing_appearances_cached(cos, &mut self.notes))
+            .flatten();
+        let cos = noted.as_ref().unwrap_or(cos);
+        let changed = filled.is_some() || noted.is_some() || cos.is_modified();
+        changed.then(|| write_incremental(cos, &SaveOptions::default()).ok())?
+    }
 }
 
 /// A name for what is made of a file, next to it, that no other file there has.

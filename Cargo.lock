@@ -7634,6 +7634,7 @@ dependencies = [
  "fast_image_resize",
  "gpui-kit",
  "image",
+ "libc",
  "pdfcraft-annot",
  "pdfcraft-cos",
  "pdfcraft-forms",
