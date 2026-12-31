@@ -2,14 +2,14 @@
 
 <h1 align="center">Velina</h1>
 
-<p align="center"><b>A PDF and comic reader for Linux, to read and to study with.</b><br>
+<p align="center"><b>A PDF and comic reader for Linux, Windows and macOS, to read and to study with.</b><br>
 Written in Rust. <i>Velina</i> is Italian for tissue paper: so thin that you see through it.</p>
 
 <p align="center">
   <a href="https://github.com/echidistanti/velina/releases/latest"><img src="https://img.shields.io/github/v/release/echidistanti/velina?label=version&color=0f6e66" alt="Latest release"></a>
   <a href="https://github.com/echidistanti/velina/releases"><img src="https://img.shields.io/github/downloads/echidistanti/velina/total?label=downloads&color=0f6e66" alt="Total downloads"></a>
   <a href="https://github.com/echidistanti/velina/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/echidistanti/velina/ci.yml?branch=main&label=CI&color=0f6e66" alt="CI status"></a>
-  <img src="https://img.shields.io/badge/Linux-0f6e66" alt="Linux">
+  <img src="https://img.shields.io/badge/Linux%20%7C%20Windows%20%7C%20macOS-0f6e66" alt="Linux, Windows and macOS">
   <img src="https://img.shields.io/badge/Rust-GPUI-0f6e66" alt="Built with Rust and GPUI">
   <a href="#author--license"><img src="https://img.shields.io/badge/license-MIT%20%7C%20Apache--2.0-0f6e66" alt="MIT or Apache 2.0 license"></a>
 </p>
@@ -25,15 +25,16 @@ Written in Rust. <i>Velina</i> is Italian for tissue paper: so thin that you see
 | | Velina 0.3.0 |
 | --- | --- |
 | **Linux, AppImage** | [Velina-0.3.0-x86_64.AppImage](https://github.com/echidistanti/velina/releases/download/v0.3.0/Velina-0.3.0-x86_64.AppImage) |
-| **Windows** | coming soon |
-| **macOS** | coming soon |
+| **Windows, installer** | [Velina-0.3.0-setup.exe](https://github.com/echidistanti/velina/releases/download/v0.3.0/Velina-0.3.0-setup.exe) |
+| **Windows, portable** | [Velina-0.3.0-windows-x64.zip](https://github.com/echidistanti/velina/releases/download/v0.3.0/Velina-0.3.0-windows-x64.zip) |
+| **macOS, Apple Silicon** | [Velina-0.3.0-macos-arm64.zip](https://github.com/echidistanti/velina/releases/download/v0.3.0/Velina-0.3.0-macos-arm64.zip) |
 
 [All releases](https://github.com/echidistanti/velina/releases) · [How to install it](#install) · [Keys](#keys)
 
 </div>
 
-> [!NOTE]
-> **Windows and macOS are next.** Velina starts on Linux; the versions for the other two will follow shortly.
+> [!IMPORTANT]
+> Velina is not code signed, so the first start asks for a confirmation. On Windows press *More info → Run anyway*; on macOS [install it with three lines](#macos-from-the-terminal) and nothing is asked. It is published only here, on [GitHub Releases](https://github.com/echidistanti/velina/releases).
 
 <table align="center">
   <tr>
@@ -95,41 +96,57 @@ What it does not do: change the text or the pages, sign digitally. In forms it d
 
 ## Install
 
-Velina is one file. Make it executable and open it:
+| System | File | How |
+| --- | --- | --- |
+| **Linux** | `Velina-<version>-x86_64.AppImage` | One file: make it executable with `chmod +x` and open it. [Gear Lever](https://github.com/mijorus/gearlever) can add it to the menu and keep it up to date, with the `.zsync` file beside it on the release. |
+| **Windows** | `Velina-<version>-setup.exe` | Installer, for all users or just for you. It adds Velina to *Open with* for PDF, CBZ and CBR files, and leaves the program that opens them now where it is. |
+| | `Velina-<version>-windows-x64.zip` | Portable: a single `velina.exe`. |
+| **macOS** | `Velina-<version>-macos-arm64.zip` | `Velina.app` for Apple Silicon (M1 and later). Unzip it and move it to *Applications*. The first start is refused: open *System Settings → Privacy & Security*, scroll to the line about Velina and press *Open Anyway*, once for each version. |
+
+### macOS, from the Terminal
+
+A file downloaded with `curl` is not marked as coming from the internet, so macOS opens the app without the *Open Anyway* step. Paste this in the Terminal:
 
 ```sh
-chmod +x Velina-*.AppImage
-./Velina-*.AppImage
+v=0.3.0
+curl -fLO "https://github.com/echidistanti/velina/releases/download/v$v/Velina-$v-macos-arm64.zip"
+ditto -x -k "Velina-$v-macos-arm64.zip" /Applications
 ```
 
-[Gear Lever](https://github.com/mijorus/gearlever) can add it to the menu and keep it up to date, with the `.zsync` file beside it on the release. It is published only here, on [GitHub Releases](https://github.com/echidistanti/velina/releases).
+The same three lines with a newer version update it.
 
-**Requirements:** Linux, 64 bit, as recent as Ubuntu 22.04, with Vulkan or OpenGL. To print, CUPS, which nearly every system has already.
+### Requirements
+
+- *Linux:* 64 bit, as recent as Ubuntu 22.04, with Vulkan or OpenGL. To print, CUPS, which nearly every system has already.
+- *Windows:* 10 or 11, 64 bit.
+- *macOS:* 12 or later, Apple Silicon.
 
 ## Keys
 
-| | |
-| --- | --- |
-| <kbd>Ctrl</kbd>+<kbd>O</kbd> | Open |
-| <kbd>Ctrl</kbd>+<kbd>S</kbd> | Save the notes in the file |
-| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd> | Save a copy, noted, filled and turned as it is |
-| <kbd>Ctrl</kbd>+<kbd>P</kbd> | Print |
-| <kbd>F6</kbd> | The tools for the notes |
-| <kbd>H</kbd>, <kbd>U</kbd>, <kbd>K</kbd> | Highlight, underline, strike out: the text selected, or what you drag over next |
-| <kbd>N</kbd>, <kbd>T</kbd>, <kbd>D</kbd>, <kbd>E</kbd>, <kbd>I</kbd> | Comment, write on the page, draw, erase, put a picture; <kbd>Esc</kbd> puts the tool down |
-| <kbd>Tab</kbd>, <kbd>Enter</kbd> | From one field or link to the next, and into it |
-| <kbd>Ctrl</kbd>+<kbd>Z</kbd>, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> | Undo and redo what was written, in the notes and in a form |
-| <kbd>Space</kbd>, <kbd>Page Down</kbd>, <kbd>Page Up</kbd> | Read on, and back |
-| <kbd>Ctrl</kbd>+wheel, <kbd>Ctrl</kbd>+<kbd>+</kbd>, <kbd>Ctrl</kbd>+<kbd>-</kbd> | Zoom |
-| <kbd>Ctrl</kbd>+<kbd>0</kbd>, <kbd>1</kbd>, <kbd>2</kbd> | Actual size, fit the width, whole page |
-| <kbd>Ctrl</kbd>+<kbd>3</kbd>, <kbd>4</kbd> | Two pages side by side, cover on its own |
-| <kbd>Ctrl</kbd>+<kbd>5</kbd> | Change the light of the page |
-| <kbd>Ctrl</kbd>+<kbd>R</kbd>, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>R</kbd> | Rotate right, rotate left |
-| <kbd>Ctrl</kbd>+<kbd>F</kbd>, <kbd>F3</kbd>, <kbd>Shift</kbd>+<kbd>F3</kbd> | Find, next match, previous match |
-| <kbd>Alt</kbd>+<kbd>←</kbd>, <kbd>Alt</kbd>+<kbd>→</kbd> | Back and forward between jumps |
-| <kbd>F9</kbd> | Thumbnails, contents and notes |
-| <kbd>F11</kbd>, twice | Full screen, then the page alone |
-| <kbd>F5</kbd> | The page alone at once |
+On a Mac it is <kbd>⌘</kbd> in place of <kbd>Ctrl</kbd>, and the last column has the ones that are different.
+
+| | | On a Mac |
+| --- | --- | --- |
+| <kbd>Ctrl</kbd>+<kbd>O</kbd> | Open | |
+| <kbd>Ctrl</kbd>+<kbd>S</kbd> | Save the notes in the file | |
+| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd> | Save a copy, noted, filled and turned as it is | |
+| <kbd>Ctrl</kbd>+<kbd>P</kbd> | Print | |
+| <kbd>F6</kbd> | The tools for the notes | <kbd>⇧</kbd><kbd>⌘</kbd><kbd>A</kbd> |
+| <kbd>H</kbd>, <kbd>U</kbd>, <kbd>K</kbd> | Highlight, underline, strike out: the text selected, or what you drag over next | |
+| <kbd>N</kbd>, <kbd>T</kbd>, <kbd>D</kbd>, <kbd>E</kbd>, <kbd>I</kbd> | Comment, write on the page, draw, erase, put a picture; <kbd>Esc</kbd> puts the tool down | |
+| <kbd>Tab</kbd>, <kbd>Enter</kbd> | From one field or link to the next, and into it | |
+| <kbd>Ctrl</kbd>+<kbd>Z</kbd>, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> | Undo and redo what was written, in the notes and in a form | |
+| <kbd>Space</kbd>, <kbd>Page Down</kbd>, <kbd>Page Up</kbd> | Read on, and back | |
+| <kbd>Ctrl</kbd>+wheel, <kbd>Ctrl</kbd>+<kbd>+</kbd>, <kbd>Ctrl</kbd>+<kbd>-</kbd> | Zoom, as with two fingers on a touchpad | |
+| <kbd>Ctrl</kbd>+<kbd>0</kbd>, <kbd>1</kbd>, <kbd>2</kbd> | Actual size, fit the width, whole page | |
+| <kbd>Ctrl</kbd>+<kbd>3</kbd>, <kbd>4</kbd> | Two pages side by side, cover on its own | |
+| <kbd>Ctrl</kbd>+<kbd>5</kbd> | Change the light of the page | |
+| <kbd>Ctrl</kbd>+<kbd>R</kbd>, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>R</kbd> | Rotate right, rotate left | |
+| <kbd>Ctrl</kbd>+<kbd>F</kbd>, <kbd>F3</kbd>, <kbd>Shift</kbd>+<kbd>F3</kbd> | Find, next match, previous match | <kbd>⌘</kbd><kbd>F</kbd>, <kbd>⌘</kbd><kbd>G</kbd>, <kbd>⇧</kbd><kbd>⌘</kbd><kbd>G</kbd> |
+| <kbd>Alt</kbd>+<kbd>←</kbd>, <kbd>Alt</kbd>+<kbd>→</kbd> | Back and forward between jumps | <kbd>⌘</kbd><kbd>[</kbd>, <kbd>⌘</kbd><kbd>]</kbd> |
+| <kbd>F9</kbd> | Thumbnails, contents and notes | <kbd>⌥</kbd><kbd>⌘</kbd><kbd>S</kbd> |
+| <kbd>F11</kbd>, twice | Full screen, then the page alone | <kbd>⌃</kbd><kbd>⌘</kbd><kbd>F</kbd> |
+| <kbd>F5</kbd> | The page alone at once | <kbd>⇧</kbd><kbd>⌘</kbd><kbd>F</kbd> |
 
 The menu at the end of the toolbar has them all, with the recent files and the size of the text of the window.
 

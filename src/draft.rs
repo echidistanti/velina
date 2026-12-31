@@ -283,6 +283,7 @@ impl Copy {
     fn put(&self, to: &Path, rights: Option<std::fs::Permissions>) -> Result<Stamp, Unsaved> {
         let bytes = catch_unwind(AssertUnwindSafe(|| self.bytes())).map_err(|_| "the file is damaged")??;
         let folder = to.parent().filter(|f| !f.as_os_str().is_empty());
+        #[cfg_attr(not(unix), allow(unused_mut))]
         let mut builder = tempfile::Builder::new();
         // As readable as any other file one makes: a temporary one is for its owner alone.
         #[cfg(unix)]

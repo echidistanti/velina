@@ -629,6 +629,7 @@ impl Velina {
     }
 
     /// Whether there is nothing in this window yet.
+    #[cfg(target_os = "macos")]
     pub fn is_free(&self) -> bool {
         matches!(self.state, State::Empty)
     }
