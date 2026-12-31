@@ -9,6 +9,8 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::Undo;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::{Anchor, FontWeight, WeakEntity};
+#[cfg(target_os = "macos")]
+use gpui_kit::{Menu, MenuItem, SystemMenuType, component::input::Redo};
 use std::path::Path;
 
 /// The side of a file read lately, in the window with nothing in it, and the room between two.
@@ -21,6 +23,70 @@ const TEXTS: [u32; 6] = [90, 100, 115, 130, 150, 200];
 /// The name of a command without its key, which the menu writes by itself.
 fn bare(name: &'static str) -> &'static str {
     name.split(" (").next().unwrap_or(name)
+}
+
+/// The bar at the top of the screen of a Mac: the system leaves what is there to do now, and turns the rest off.
+#[cfg(target_os = "macos")]
+pub fn menu_bar(cx: &mut App) {
+    let w = words();
+    let line = MenuItem::separator;
+    cx.set_menus([
+        Menu::new("Velina").items([
+            MenuItem::os_submenu(w.services, SystemMenuType::Services),
+            line(),
+            MenuItem::action(w.hide_app, Hide),
+            MenuItem::action(w.hide_others, HideOthers),
+            MenuItem::action(w.show_all, ShowAll),
+            line(),
+            MenuItem::action(w.quit, Quit),
+        ]),
+        Menu::new(w.menu_file).items([
+            MenuItem::action(bare(w.open), Open),
+            line(),
+            MenuItem::action(w.close_window, CloseWindow),
+            MenuItem::action(bare(w.save), Save),
+            MenuItem::action(bare(w.form_save), SaveAs),
+            MenuItem::action(w.export, ExportNotes),
+            line(),
+            MenuItem::action(bare(w.print), Print),
+        ]),
+        Menu::new(w.menu_edit).items([
+            MenuItem::action(bare(w.undo), Undo),
+            MenuItem::action(w.redo, Redo),
+            line(),
+            MenuItem::action(w.menu_copy, CopyText),
+            line(),
+            MenuItem::action(bare(w.find), Find),
+            line(),
+            MenuItem::action(bare(w.pens), Pens),
+            MenuItem::action(w.name_item, NameNotes),
+        ]),
+        Menu::new(w.view).items([
+            MenuItem::action(bare(w.zoom_in), ZoomIn),
+            MenuItem::action(bare(w.zoom_out), ZoomOut),
+            MenuItem::action(bare(w.actual_size), ActualSize),
+            MenuItem::action(bare(w.fit_width), FitWidth),
+            MenuItem::action(bare(w.fit_page), FitPage),
+            line(),
+            MenuItem::action(bare(w.two_pages), TwoPages),
+            MenuItem::action(bare(w.cover), CoverAlone),
+            MenuItem::action(bare(w.side), SidePanel),
+            line(),
+            MenuItem::action(bare(w.turn_left), TurnLeft),
+            MenuItem::action(bare(w.turn_right), TurnRight),
+            MenuItem::action(w.light_next, NextLight),
+            line(),
+            MenuItem::action(bare(w.full_screen), FullScreen),
+            MenuItem::action(bare(w.present), Present),
+        ]),
+        Menu::new(w.menu_go).items([
+            MenuItem::action(bare(w.back), Back),
+            MenuItem::action(bare(w.forward), Forward),
+            line(),
+            MenuItem::action(w.first_page, First),
+            MenuItem::action(w.last_page, Last),
+        ]),
+    ]);
 }
 
 fn file_name(path: &Path) -> SharedString {

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Writes the licences of all that ends up in the program: licences.py <file>. Fails if one is not known to be fine."""
+"""Writes the licences of all that ends up in the program: licences.py <file> <target>. Fails if one is not known to be fine."""
 import json
 import pathlib
 import re
@@ -9,7 +9,7 @@ import sys
 # What asks for nothing more than its text, or its source, to be passed on.
 FINE = set("MIT MIT-0 Apache-2.0 BSD-2-Clause BSD-3-Clause ISC Zlib 0BSD CC0-1.0 Unlicense BSL-1.0 Unicode-3.0 MPL-2.0".split())
 NAMED = re.compile(r"(?i)(licen[cs]e|copying|notice|unlicense|ofl)[^/]*(?<!\.rs)(?<!\.toml)$")
-TARGET = "x86_64-unknown-linux-gnu"
+TARGET = sys.argv[2]
 
 meta = json.loads(
     subprocess.check_output(
@@ -48,7 +48,7 @@ for p in sorted((packages[i] for i in used), key=lambda p: (p["name"], p["versio
         root = next((up for up in folder.parents if (up / ".git").exists()), folder)
         files += sorted(f for f in root.iterdir() if f.is_file() and NAMED.match(f.name))
     for f in files:
-        texts.setdefault(f.read_text(errors="replace").strip(), []).append(f"{name} ({licence})")
+        texts.setdefault(f.read_text("utf-8", "replace").strip(), []).append(f"{name} ({licence})")
     if not files:
         silent.append(f"{name} ({licence}) {', '.join(p['authors'])} {p['repository'] or ''}".rstrip())
 if bad:
@@ -58,5 +58,5 @@ line = "\n\n" + "=" * 100 + "\n\n"
 out = ["Velina contains the work of others, listed here with the licences it came under."]
 out += ["\n".join(dict.fromkeys(names)) + "\n\n" + text for text, names in texts.items()]
 out.append("These came without a text of their own, under the licence named beside each:\n\n" + "\n".join(silent))
-pathlib.Path(sys.argv[1]).write_text(line.join(out) + "\n")
+pathlib.Path(sys.argv[1]).write_text(line.join(out) + "\n", "utf-8")
 print(f"{len(used)} packages, {len(texts)} texts, {len(silent)} without one")

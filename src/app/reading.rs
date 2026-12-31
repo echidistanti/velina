@@ -12,8 +12,8 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, Bounds, ClipboardItem, Context, DispatchPhase, Entity, Focusable, HitboxBehavior, Hsla, ListOffset,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollEvent, SharedString, Subscription,
-    Window, canvas, div, point, px,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PinchEvent, Pixels, Point, ScrollEvent, SharedString,
+    Subscription, Window, canvas, div, point, px,
 };
 use pdfcraft_render::PageText;
 use std::collections::{HashMap, HashSet};
@@ -466,6 +466,12 @@ impl Velina {
                 window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
                     if phase == DispatchPhase::Capture && over.should_handle_scroll(window) {
                         let _ = wheel.update(cx, |app, cx| app.wheeled(event, cx));
+                    }
+                });
+                let (pinch, between) = (app.clone(), hitbox.clone());
+                window.on_mouse_event(move |event: &PinchEvent, phase, window, cx| {
+                    if phase == DispatchPhase::Capture && between.should_handle_scroll(window) {
+                        let _ = pinch.update(cx, |app, cx| app.pinched(event, cx));
                     }
                 });
                 let under = hitbox.clone();

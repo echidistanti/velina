@@ -153,10 +153,13 @@ fn folder() -> Option<PathBuf> {
 }
 
 fn key(path: &Path) -> String {
-    std::fs::canonicalize(path)
-        .unwrap_or_else(|_| path.to_path_buf())
-        .to_string_lossy()
-        .into_owned()
+    let whole = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let whole = whole.to_string_lossy();
+    // Windows puts this before it, and then its file dialogs do not know the folder.
+    match whole.strip_prefix(r"\\?\") {
+        Some(plain) if !plain.starts_with("UNC\\") => plain.to_owned(),
+        _ => whole.into_owned(),
+    }
 }
 
 fn read(folder: &Path) -> HashMap<String, Entry> {

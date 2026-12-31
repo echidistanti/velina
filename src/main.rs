@@ -1,3 +1,5 @@
+#![cfg_attr(all(not(debug_assertions), windows), windows_subsystem = "windows")]
+
 mod app;
 mod assets;
 mod comic;
@@ -79,16 +81,82 @@ fn give_memory_back() {
     }
 }
 
+/// The file of an address such as "file:///Users/ada/a%20book.pdf": macOS tells which files to open this way.
+#[cfg(any(target_os = "macos", all(test, unix)))]
+fn file_of(address: &str) -> Option<PathBuf> {
+    let path = address.strip_prefix("file://")?;
+    let mut bytes = Vec::with_capacity(path.len());
+    let mut rest = path.get(path.find('/')?..)?.as_bytes();
+    while let [first, others @ ..] = rest {
+        rest = others;
+        let coded = (*first == b'%').then(|| std::str::from_utf8(others.get(..2)?).ok());
+        match coded.flatten().and_then(|code| u8::from_str_radix(code, 16).ok()) {
+            Some(byte) => {
+                bytes.push(byte);
+                rest = &others[2..];
+            }
+            None => bytes.push(*first),
+        }
+    }
+    Some(<std::ffi::OsString as std::os::unix::ffi::OsStringExt>::from_vec(bytes).into())
+}
+
+/// Opens the files the Finder asks for: the first in a window with nothing in it, if there is one.
+#[cfg(target_os = "macos")]
+fn open_files(files: Vec<PathBuf>, cx: &mut App) {
+    let free = cx.windows().into_iter().find_map(|window| {
+        let free = window.update(cx, |root, _, cx| {
+            let view = root.downcast::<Root>().ok()?.read(cx).view().clone();
+            view.downcast::<app::Velina>().ok().filter(|app| app.read(cx).is_free())
+        });
+        Some((window, free.ok()??))
+    });
+    match free {
+        Some((window, app)) => {
+            // One closed in the meantime has nothing to show.
+            let _ = window.update(cx, |_, window, cx| {
+                app.update(cx, |app, cx| app.take(files, window, cx))
+            });
+        }
+        None => files.into_iter().for_each(|file| open_window(Some(file), cx)),
+    }
+    cx.activate(true);
+}
+
 fn main() {
     give_memory_back();
-    let files: Vec<PathBuf> = std::env::args_os().skip(1).map(Into::into).collect();
-    gpui_kit::application().with_assets(assets::Assets).run(move |cx| {
+    #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
+    let mut files: Vec<PathBuf> = std::env::args_os().skip(1).map(Into::into).collect();
+    let app = gpui_kit::application().with_assets(assets::Assets);
+    #[cfg(target_os = "macos")]
+    let asked = {
+        let (ask, asked) = async_channel::unbounded::<Vec<PathBuf>>();
+        app.on_open_urls(move |all| {
+            let _ = ask.try_send(all.iter().filter_map(|address| file_of(address)).collect());
+        });
+        asked
+    };
+    app.run(move |cx| {
         gpui_kit::init(cx);
         let settings = memory::settings();
         look::apply(look::system_dark(cx), settings.text as f32 / 100.0, cx);
         cx.set_global(settings);
         look::use_system_font(cx);
         app::bind_keys(cx);
+        #[cfg(target_os = "macos")]
+        {
+            app::menu_bar(cx);
+            // Those it was started with may be here already.
+            while let Ok(more) = asked.try_recv() {
+                files.extend(more);
+            }
+            cx.spawn(async move |cx| {
+                while let Ok(files) = asked.recv().await {
+                    cx.update(|cx| open_files(files, cx));
+                }
+            })
+            .detach();
+        }
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 cx.quit();
@@ -104,4 +172,17 @@ fn main() {
         }
         cx.activate(true);
     });
+}
+
+#[cfg(test)]
+mod tests {
+    #[cfg(unix)]
+    #[test]
+    fn the_finder_tells_files_by_their_address() {
+        let file = |address| super::file_of(address).map(|path| path.display().to_string());
+        let accented = file("file:///Users/ada/un%20caff%C3%A8.pdf");
+        assert_eq!(accented.as_deref(), Some("/Users/ada/un caffè.pdf"));
+        assert_eq!(file("file://localhost/a%zz.pdf%2").as_deref(), Some("/a%zz.pdf%2"));
+        assert_eq!(file("https://example.org/a.pdf"), None);
+    }
 }

@@ -1,6 +1,7 @@
 name: CI
 
-# Every push checks, tests, builds the AppImage and opens it. A tag, "v" and the version, also publishes it.
+# Every push checks, tests, builds and opens what people download, for the three systems. Started by hand from Actions with
+# "release" on, it also publishes the version in Cargo.toml, once everything has passed.
 on:
   push:
   pull_request:
@@ -77,10 +78,76 @@ jobs:
           path: opened/
           retention-days: 7
 
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          cache-on-failure: true
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+      - run: cargo build --locked --release
+      - run: packaging\windows\pack.ps1
+        shell: pwsh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: velina-windows
+          path: dist/*
+          retention-days: 30
+      - run: .github\opens.ps1
+        shell: pwsh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: opened-windows
+          path: opened/
+          retention-days: 7
+
+  # Apple Silicon.
+  macos:
+    # The Mac mini at home. Never for a pull request from a fork: it would run a stranger's code there.
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: [self-hosted, macOS, ARM64]
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - name: The Rust of this Mac, and a home of its own for the run
+        # What the tests and the app write must not reach the settings of who uses this Mac.
+        run: |
+          mkdir -p "$RUNNER_TEMP/home"
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          {
+            echo "CARGO_HOME=$HOME/.cargo"
+            echo "RUSTUP_HOME=$HOME/.rustup"
+            echo "HOME=$RUNNER_TEMP/home"
+          } >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          components: clippy
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+      - run: cargo build --locked --release
+      - run: packaging/macos/app.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: velina-macos
+          path: dist/*
+          retention-days: 30
+      - run: .github/opens-mac.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: opened-macos
+          path: opened/
+          retention-days: 7
+
   # The .zsync file has to go with the AppImage, or no program finds the update.
   release:
     if: startsWith(github.ref, 'refs/tags/v') || (inputs.release && github.ref == 'refs/heads/main')
-    needs: opens
+    needs: [opens, windows, macos]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -90,11 +157,11 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: velina-appimage
+          pattern: velina-*
           path: dist
+          merge-multiple: true
       - run: |
           v="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
           if [ "$GITHUB_REF_TYPE" = tag ]; then test "$GITHUB_REF_NAME" = "v$v"; fi
-          app="dist/Velina-$v-x86_64.AppImage"
-          test -f "$app"; test -f "$app.zsync"
-          gh release create "v$v" "$app" "$app.zsync" --target "$GITHUB_SHA" --title "Velina $v" --notes-file "docs/notes/$v.md"
+          for f in x86_64.AppImage x86_64.AppImage.zsync windows-x64.zip setup.exe macos-arm64.zip; do test -f "dist/Velina-$v-$f"; done
+          gh release create "v$v" dist/* --target "$GITHUB_SHA" --title "Velina $v" --notes-file "docs/notes/$v.md"

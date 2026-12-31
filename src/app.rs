@@ -24,9 +24,11 @@ use gpui_kit::component::{TitleBar, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Context, Decorations, DragMoveEvent, Entity, ExternalPaths, FocusHandle, KeyBinding,
-    ListAlignment, ListOffset, ListState, MouseButton, MouseMoveEvent, PathPromptOptions, Pixels, RenderImage, Role,
-    ScrollEvent, SharedString, Subscription, Window, div, img, list, px,
+    ListAlignment, ListOffset, ListState, MouseButton, MouseMoveEvent, PathPromptOptions, PinchEvent, Pixels,
+    RenderImage, Role, ScrollEvent, SharedString, Subscription, Window, div, img, list, px,
 };
+#[cfg(target_os = "macos")]
+pub use menu::menu_bar;
 use notes::Tool;
 use pdfcraft_render::OpenError;
 pub use side::{COLUMN, Tab};
@@ -61,6 +63,10 @@ gpui_kit::actions!(
         PreviousLink,
         PressLink,
         Quit,
+        CloseWindow,
+        Hide,
+        HideOthers,
+        ShowAll,
         FullScreen,
         PageDown,
         PageUp,
@@ -97,18 +103,31 @@ const CONTEXT: &str = "Velina";
 const MARGIN: f32 = 24.0;
 const GAP: f32 = 12.0;
 
+/// The key of a command: with Cmd on a Mac, with Ctrl elsewhere.
+macro_rules! command {
+    ($key:literal) => {
+        if cfg!(target_os = "macos") {
+            concat!("cmd-", $key)
+        } else {
+            concat!("ctrl-", $key)
+        }
+    };
+}
+
 pub fn bind_keys(cx: &mut App) {
     // Nor behind the panel for printing.
     let here = Some("Velina && !Printing");
     // Not while typing the password, where these keys are letters or move the caret.
     let pages = Some("Velina && !Input && !Printing");
+    // On a Mac the system takes many of the keys at the top for itself.
+    let key = |elsewhere, on_mac| if cfg!(target_os = "macos") { on_mac } else { elsewhere };
     cx.bind_keys([
-        KeyBinding::new("ctrl-o", Open, here),
-        KeyBinding::new("ctrl-s", Save, here),
-        KeyBinding::new("ctrl-shift-s", SaveAs, here),
-        KeyBinding::new("ctrl-p", Print, here),
+        KeyBinding::new(command!("o"), Open, here),
+        KeyBinding::new(command!("s"), Save, here),
+        KeyBinding::new(command!("shift-s"), SaveAs, here),
+        KeyBinding::new(command!("p"), Print, here),
         // Each tool for the notes is taken with its letter, and put down with the same or with Escape.
-        KeyBinding::new("f6", Pens, here),
+        KeyBinding::new(key("f6", "shift-cmd-a"), Pens, here),
         KeyBinding::new("h", PenHighlight, pages),
         KeyBinding::new("u", PenUnderline, pages),
         KeyBinding::new("k", PenStrike, pages),
@@ -130,40 +149,50 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("shift-tab", PreviousLink, Some("Link")),
         KeyBinding::new("enter", PressLink, Some("Link")),
         // A text has its own, and leaves these to the form when it has nothing more to take back.
-        KeyBinding::new("ctrl-z", input::Undo, here),
-        KeyBinding::new("ctrl-shift-z", input::Redo, here),
-        KeyBinding::new("ctrl-q", Quit, Some(CONTEXT)),
-        KeyBinding::new("f11", FullScreen, here),
+        KeyBinding::new(command!("z"), input::Undo, here),
+        KeyBinding::new(command!("shift-z"), input::Redo, here),
+        KeyBinding::new(command!("q"), Quit, Some(CONTEXT)),
+        #[cfg(target_os = "macos")]
+        KeyBinding::new("cmd-w", CloseWindow, Some(CONTEXT)),
+        #[cfg(target_os = "macos")]
+        KeyBinding::new("cmd-h", Hide, None),
+        #[cfg(target_os = "macos")]
+        KeyBinding::new("alt-cmd-h", HideOthers, None),
+        KeyBinding::new(key("f11", "ctrl-cmd-f"), FullScreen, here),
         KeyBinding::new("pagedown", PageDown, pages),
         KeyBinding::new("space", PageDown, pages),
         KeyBinding::new("pageup", PageUp, pages),
         KeyBinding::new("shift-space", PageUp, pages),
         KeyBinding::new("down", LineDown, pages),
         KeyBinding::new("up", LineUp, pages),
+        #[cfg(target_os = "macos")]
+        KeyBinding::new("cmd-up", First, pages),
         KeyBinding::new("home", First, pages),
+        #[cfg(target_os = "macos")]
+        KeyBinding::new("cmd-down", Last, pages),
         KeyBinding::new("end", Last, pages),
         KeyBinding::new("left", PanLeft, pages),
         KeyBinding::new("right", PanRight, pages),
         // The menu writes the last one.
-        KeyBinding::new("ctrl-=", ZoomIn, here),
-        KeyBinding::new("ctrl-+", ZoomIn, here),
-        KeyBinding::new("ctrl--", ZoomOut, here),
-        KeyBinding::new("ctrl-0", ActualSize, here),
-        KeyBinding::new("ctrl-1", FitWidth, here),
-        KeyBinding::new("ctrl-2", FitPage, here),
-        KeyBinding::new("ctrl-3", TwoPages, here),
-        KeyBinding::new("ctrl-4", CoverAlone, here),
-        KeyBinding::new("ctrl-5", NextLight, here),
-        KeyBinding::new("ctrl-r", TurnRight, here),
-        KeyBinding::new("ctrl-shift-r", TurnLeft, here),
-        KeyBinding::new("alt-left", Back, here),
-        KeyBinding::new("alt-right", Forward, here),
-        KeyBinding::new("f5", Present, here),
-        KeyBinding::new("f9", SidePanel, here),
-        KeyBinding::new("ctrl-f", Find, here),
-        KeyBinding::new("f3", FindNext, here),
-        KeyBinding::new("shift-f3", FindPrevious, here),
-        KeyBinding::new("ctrl-c", CopyText, pages),
+        KeyBinding::new(command!("="), ZoomIn, here),
+        KeyBinding::new(command!("+"), ZoomIn, here),
+        KeyBinding::new(command!("-"), ZoomOut, here),
+        KeyBinding::new(command!("0"), ActualSize, here),
+        KeyBinding::new(command!("1"), FitWidth, here),
+        KeyBinding::new(command!("2"), FitPage, here),
+        KeyBinding::new(command!("3"), TwoPages, here),
+        KeyBinding::new(command!("4"), CoverAlone, here),
+        KeyBinding::new(command!("5"), NextLight, here),
+        KeyBinding::new(command!("r"), TurnRight, here),
+        KeyBinding::new(command!("shift-r"), TurnLeft, here),
+        KeyBinding::new(key("alt-left", "cmd-["), Back, here),
+        KeyBinding::new(key("alt-right", "cmd-]"), Forward, here),
+        KeyBinding::new(key("f5", "shift-cmd-f"), Present, here),
+        KeyBinding::new(key("f9", "alt-cmd-s"), SidePanel, here),
+        KeyBinding::new(command!("f"), Find, here),
+        KeyBinding::new(key("f3", "cmd-g"), FindNext, here),
+        KeyBinding::new(key("shift-f3", "shift-cmd-g"), FindPrevious, here),
+        KeyBinding::new(command!("c"), CopyText, pages),
         KeyBinding::new("escape", Dismiss, Some(CONTEXT)),
     ]);
 }
@@ -599,8 +628,13 @@ impl Velina {
         .detach();
     }
 
+    /// Whether there is nothing in this window yet.
+    pub fn is_free(&self) -> bool {
+        matches!(self.state, State::Empty)
+    }
+
     /// The first file goes into this window if it is empty; every other one gets a window of its own.
-    fn take(&mut self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn take(&mut self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
         let mut paths = paths.into_iter();
         if matches!(self.state, State::Empty | State::Locked { .. } | State::Trouble(_))
             && let Some(first) = paths.next()
@@ -873,7 +907,8 @@ impl Velina {
     fn wheeled(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
         self.close_pages_menu(cx);
         let delta = event.delta.pixel_delta(px(20.0));
-        if event.modifiers.control || self.presenting.is_some() {
+        let zooms = event.modifiers.secondary(cx);
+        if zooms || self.presenting.is_some() {
             // One notch of the wheel is one step of zoom, or one page.
             self.wheel += f32::from(delta.y);
             if self.wheel.abs() >= 20.0 {
@@ -881,7 +916,7 @@ impl Velina {
                 self.wheel = 0.0;
                 if self.presenting.is_none() {
                     self.zoom_step(up, cx);
-                } else if !event.modifiers.control {
+                } else if !zooms {
                     self.turn_page(!up, cx);
                 }
             }
@@ -891,6 +926,21 @@ impl Velina {
             cx.stop_propagation();
         } else if delta.x != px(0.0) {
             self.pan_by(px(0.0) - delta.x, cx);
+        }
+    }
+
+    /// Two fingers on a touchpad, closer or further apart: a step of zoom for each tenth.
+    fn pinched(&mut self, event: &PinchEvent, cx: &mut Context<Self>) {
+        if self.presenting.is_some() {
+            return;
+        }
+        self.close_pages_menu(cx);
+        // Counted as the wheel, where 20 are a step.
+        self.wheel += event.delta * 200.0;
+        if self.wheel.abs() >= 20.0 {
+            let up = self.wheel > 0.0;
+            self.wheel = 0.0;
+            self.zoom_step(up, cx);
         }
     }
 
@@ -1241,6 +1291,10 @@ impl Render for Velina {
             )
             .on_action(cx.listener(|app, _: &Open, window, cx| app.choose(window, cx)))
             .on_action(|_: &Quit, _, cx| crate::quit(cx))
+            .on_action(cx.listener(|app, _: &CloseWindow, window, cx| app.close(window, cx)))
+            .on_action(|_: &Hide, _, cx| cx.hide())
+            .on_action(|_: &HideOthers, _, cx| cx.hide_other_apps())
+            .on_action(|_: &ShowAll, _, cx| cx.unhide_other_apps())
             .on_action(cx.listener(|app, _: &Save, window, cx| app.save(window, cx)))
             .on_action(cx.listener(|app, _: &SaveAs, window, cx| app.save_as(window, cx)))
             .on_action(cx.listener(|app, _: &Print, window, cx| app.open_print(window, cx)))

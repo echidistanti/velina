@@ -10,11 +10,18 @@ use image::Frame;
 use pdfcraft_cos::{CosError, Dict, Document as Cos, Object, Stream};
 use pdfcraft_render::{PageRenderer, RenderConfig};
 use std::collections::HashMap;
-use std::io::Write as _;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::process::{Command, Stdio};
 use std::sync::{Arc, mpsc};
-use std::time::Duration;
+
+#[cfg(not(windows))]
+mod cups;
+#[cfg(windows)]
+mod spool;
+
+#[cfg(not(windows))]
+pub use cups::{printers, skills};
+#[cfg(windows)]
+pub use spool::{printers, skills};
 
 /// The papers to choose among, by the names CUPS has for them, and their measures in points.
 const PAPERS: [(&str, (f64, f64)); 7] = [
@@ -26,9 +33,6 @@ const PAPERS: [(&str, (f64, f64)); 7] = [
     ("Legal", (612.0, 1008.0)),
     ("Tabloid", (792.0, 1224.0)),
 ];
-
-/// CUPS also looks for printers around the network: past this, one goes on with those it has found.
-const PATIENCE: Duration = Duration::from_secs(12);
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Printer {
@@ -56,7 +60,11 @@ pub struct Paper {
 impl Skills {
     /// Of a printer nothing is known of.
     pub fn any() -> Self {
-        able("")
+        Self {
+            papers: papers(|_, _| true),
+            usual: 0,
+            two_sided: true,
+        }
     }
 
     /// Where the paper of this name is, or the one in use.
@@ -66,84 +74,14 @@ impl Skills {
     }
 }
 
-/// What a command of CUPS says, in English. Nothing if it is not there, or does not answer in time.
-fn ask(program: &str, args: &[&str]) -> String {
-    let mut command = Command::new(program);
-    command.args(args).env("LC_ALL", "C").stdin(Stdio::null());
-    let (out, answer) = mpsc::channel();
-    // One that never answers is left to its thread.
-    std::thread::spawn(move || out.send(command.output()));
-    match answer.recv_timeout(PATIENCE) {
-        Ok(Ok(said)) => String::from_utf8_lossy(&said.stdout).into_owned(),
-        _ => String::new(),
-    }
-}
-
-/// The printers there are, and which one the system would use. Slow: not for the thread of the window.
-pub fn printers() -> (Vec<Printer>, usize) {
-    listed(&ask("lpstat", &["-l", "-p", "-d"]), &ask("lpstat", &["-e"]))
-}
-
-/// `known` has the names people gave them; `around` also those that are found when they are needed.
-fn listed(known: &str, around: &str) -> (Vec<Printer>, usize) {
-    let mut all: Vec<Printer> = Vec::new();
-    let mut usual = None;
-    for line in known.lines() {
-        if let Some(id) = line.strip_prefix("printer ").and_then(|l| l.split_whitespace().next()) {
-            all.push(Printer {
-                id: id.to_owned(),
-                name: id.to_owned(),
-            });
-        } else if let (Some(name), Some(last)) = (line.trim_start().strip_prefix("Description:"), all.last_mut()) {
-            if !name.trim().is_empty() {
-                last.name = name.trim().to_owned();
-            }
-        } else if let Some(id) = line.strip_prefix("system default destination:") {
-            usual = Some(id.trim().to_owned());
-        }
-    }
-    for id in around.lines().map(str::trim).filter(|id| !id.is_empty()) {
-        if all.iter().all(|printer| printer.id != id) {
-            all.push(Printer {
-                id: id.to_owned(),
-                name: id.replace('_', " "),
-            });
-        }
-    }
-    let at = usual.and_then(|usual| all.iter().position(|printer| printer.id == usual));
-    (all, at.unwrap_or(0))
-}
-
-/// Slow as well.
-pub fn skills(printer: &str) -> Skills {
-    able(&ask("lpoptions", &["-p", printer, "-l"]))
-}
-
-/// From lines such as "PageSize/Media Size: Letter *A4 A5", where the star is on what is in use.
-fn able(options: &str) -> Skills {
-    let find = |wanted: &str| {
-        let line = options
-            .lines()
-            .find(|line| line.split(['/', ':']).next() == Some(wanted))?;
-        Some(line.rsplit_once(':')?.1.split_whitespace().collect::<Vec<_>>())
-    };
-    let sizes = find("PageSize").unwrap_or_default();
-    let has = |name: &str| sizes.iter().any(|size| size.trim_start_matches('*') == name);
-    let told = PAPERS.iter().any(|(name, _)| has(name));
-    // One that says nothing of what it can do is taken to do everything.
-    let papers = PAPERS.iter().filter(|(name, _)| !told || has(name));
-    let papers: Vec<Paper> = papers
-        .map(|&(name, size)| Paper {
-            name: name.to_owned(),
-            size,
-        })
-        .collect();
-    let in_use = |paper: &Paper| sizes.iter().any(|size| size.strip_prefix('*') == Some(&paper.name));
-    Skills {
-        usual: papers.iter().position(in_use).unwrap_or(0),
-        papers,
-        two_sided: options.trim().is_empty() || find("Duplex").is_some_and(|ways| ways.len() > 1),
-    }
+/// Those that are wanted, of the papers there are.
+fn papers(wanted: impl Fn(&str, (f64, f64)) -> bool) -> Vec<Paper> {
+    let all = PAPERS.iter().filter(|(name, size)| wanted(name, *size));
+    all.map(|&(name, size)| Paper {
+        name: name.to_owned(),
+        size,
+    })
+    .collect()
 }
 
 /// All a printer has to be told.
@@ -157,58 +95,23 @@ pub struct Errand {
     pub order: Order,
 }
 
+/// How the two sides of a sheet go together.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Sides {
+    One,
+    LongEdge,
+    ShortEdge,
+}
+
 /// So that both sides of a sheet are upright when it is turned as the page of a book: one that lies on its side is turned
 /// over its short edge.
-fn sides(arrange: Arrange, two_sided: bool, sheets: &[Sheet]) -> &'static str {
+fn sides(arrange: Arrange, two_sided: bool, sheets: &[Sheet]) -> Sides {
     let lying = sheets.first().is_some_and(Sheet::lying);
     match (arrange, two_sided) {
-        (Arrange::Booklet, _) => "two-sided-short-edge",
-        (_, false) => "one-sided",
-        _ if lying => "two-sided-short-edge",
-        _ => "two-sided-long-edge",
-    }
-}
-
-impl Errand {
-    fn words(&self, sheets: &[Sheet]) -> Vec<String> {
-        let mut options = vec![
-            format!("media={}", self.paper),
-            format!("sides={}", sides(self.order.arrange, self.two_sided, sheets)),
-            "collate=true".to_owned(),
-            // The sheets are as big as the paper already.
-            "print-scaling=none".to_owned(),
-            "fit-to-page=false".to_owned(),
-        ];
-        if self.grey {
-            options.push("print-color-mode=monochrome".to_owned());
-        }
-        let mut words = vec!["-d".to_owned(), self.printer.clone()];
-        words.extend(["-n".to_owned(), self.copies.to_string()]);
-        words.extend(["-t".to_owned(), self.title.clone()]);
-        words.extend(options.into_iter().flat_map(|option| ["-o".to_owned(), option]));
-        words
-    }
-}
-
-/// Gives the PDF to CUPS, without leaving it in any file on the way.
-fn hand_over(pdf: &[u8], words: Vec<String>) -> Result<(), String> {
-    let mut lp = Command::new("lp")
-        .args(words)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("lp: {e}"))?;
-    // Closed at the end of the line: there CUPS knows that it has it all.
-    let given = lp.stdin.take().map(|mut to| to.write_all(pdf));
-    let said = lp.wait_with_output().map_err(|e| e.to_string())?;
-    if !said.status.success() {
-        let why = String::from_utf8_lossy(&said.stderr);
-        return Err(why.trim().trim_start_matches("lp: ").to_owned());
-    }
-    match given {
-        Some(Err(e)) => Err(e.to_string()),
-        _ => Ok(()),
+        (Arrange::Booklet, _) => Sides::ShortEdge,
+        (_, false) => Sides::One,
+        _ if lying => Sides::ShortEdge,
+        _ => Sides::LongEdge,
     }
 }
 
@@ -261,7 +164,12 @@ impl Press {
             Ok::<_, String>((pdf, sheets))
         };
         let (pdf, sheets) = catch_unwind(AssertUnwindSafe(make)).map_err(|_| "the file is damaged")??;
-        hand_over(&pdf, errand.words(&sheets))
+        let sides = sides(order.arrange, errand.two_sided, &sheets);
+        #[cfg(not(windows))]
+        let given = cups::hand_over(&pdf, errand, sides);
+        #[cfg(windows)]
+        let given = spool::hand_over(&pdf, errand, sides);
+        given
     }
 
     /// Starts a thread that draws the sides of the sheets as they are asked for. Of more asked for at once, only the last.
@@ -536,61 +444,5 @@ mod tests {
         let name = pdfcraft_forms::FieldValue::Text("Mario Rossi".into());
         doc.fill(0, &name).expect("it is written");
         assert!(seen(&doc.press(), &order, 0, false) != empty);
-    }
-
-    #[test]
-    fn printers_are_read_from_what_cups_says() {
-        let known = "printer Office is idle.  enabled since Thu\n\tForm mounted:\n\tDescription: Second floor\n\
-                     printer Home now printing Home-3.\n\tDescription:\nsystem default destination: Home\n";
-        let (all, usual) = listed(known, "Home\nOffice\nHP_Envy_6000\n");
-        let names: Vec<_> = all.iter().map(|p| (p.id.as_str(), p.name.as_str())).collect();
-        assert_eq!(
-            names,
-            [
-                ("Office", "Second floor"),
-                ("Home", "Home"),
-                ("HP_Envy_6000", "HP Envy 6000")
-            ]
-        );
-        assert_eq!(usual, 1);
-        assert_eq!(listed("no system default destination\n", ""), (Vec::new(), 0));
-    }
-
-    #[test]
-    fn a_printer_tells_what_it_can_do() {
-        let told = able(
-            "PageSize/Media Size: Letter Legal *A4 A5 A4.Borderless Custom.WIDTHxHEIGHT\n\
-             Duplex/2-Sided Printing: *None DuplexNoTumble DuplexTumble\n",
-        );
-        let names: Vec<_> = told.papers.iter().map(|p| p.name.as_str()).collect();
-        assert_eq!(names, ["A4", "A5", "Letter", "Legal"]);
-        assert!(told.usual == 0 && told.two_sided);
-        assert!(!able("PageSize/Media Size: *Letter A4\n").two_sided);
-        // Not a word: everything is tried.
-        let silent = able("");
-        assert!(silent.papers.len() == PAPERS.len() && silent.two_sided);
-    }
-
-    #[test]
-    fn the_printer_is_told_everything() {
-        let errand = |arrange, two_sided| Errand {
-            printer: "Home".into(),
-            paper: "A4".into(),
-            copies: 2,
-            two_sided,
-            grey: true,
-            title: "a book.pdf".into(),
-            order: order(vec![0, 1], arrange),
-        };
-        let words = |arrange, two_sided| {
-            let errand = errand(arrange, two_sided);
-            errand.words(&errand.order.sheets(&[(400.0, 600.0); 2])).join(" ")
-        };
-        let one = words(Arrange::One, true);
-        assert!(one.starts_with("-d Home -n 2 -t a book.pdf -o media=A4 -o sides=two-sided-long-edge"));
-        assert!(one.ends_with("-o print-color-mode=monochrome"));
-        assert!(words(Arrange::One, false).contains("sides=one-sided"));
-        assert!(words(Arrange::Two, true).contains("sides=two-sided-short-edge"));
-        assert!(words(Arrange::Booklet, false).contains("sides=two-sided-short-edge"));
     }
 }

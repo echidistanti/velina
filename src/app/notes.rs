@@ -1715,7 +1715,11 @@ impl Velina {
         let line = || div().w_full().h(px(1.0)).my(u(4.0)).flex_shrink_0().bg(p.line);
         let mut rows: Vec<AnyElement> = Vec::new();
         if self.selecting() {
-            rows.push(self.menu_line("menu-copy", w.menu_copy, "Ctrl+C", p, cx, |app, _, cx| app.copy(cx)));
+            rows.push(
+                self.menu_line("menu-copy", w.menu_copy, crate::i18n::COPY, p, cx, |app, _, cx| {
+                    app.copy(cx)
+                }),
+            );
             if self.notable() {
                 let colours = self.dots("menu-colour", Kind::Highlight, None, p, cx, |app, ix, window, cx| {
                     app.close_pages_menu(cx);

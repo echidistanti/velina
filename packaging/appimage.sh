@@ -18,7 +18,7 @@ done
 # The licences of all that is inside: they ask to go along with it.
 mkdir -p AppDir/usr/share/doc/velina
 cp LICENSE-MIT LICENSE-APACHE NOTICE AppDir/usr/share/doc/velina/
-python3 packaging/licences.py AppDir/usr/share/doc/velina/THIRD-PARTY.txt
+python3 packaging/licences.py AppDir/usr/share/doc/velina/THIRD-PARTY.txt x86_64-unknown-linux-gnu
 patchelf --force-rpath --set-rpath '$ORIGIN/../lib' AppDir/usr/bin/velina
 sed "s/^Type=Application$/Type=Application\nX-AppImage-Version=$v/" packaging/velina.desktop > AppDir/velina.desktop
 cp assets/icon-256.png AppDir/velina.png

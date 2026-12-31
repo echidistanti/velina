@@ -1,190 +1,243 @@
 //! The words of the window, in Italian or English after the language of the system.
 
-#[derive(Clone, Copy)]
-pub struct Words {
-    pub open: &'static str,
-    pub minimize: &'static str,
-    pub maximize: &'static str,
-    pub restore: &'static str,
-    pub close: &'static str,
-    pub empty: &'static str,
-    pub drop: &'static str,
-    pub loading: &'static str,
-    pub locked: &'static str,
-    pub password: &'static str,
-    pub wrong: &'static str,
-    pub unlock: &'static str,
-    pub zoom: &'static str,
-    pub view: &'static str,
-    pub zoom_in: &'static str,
-    pub zoom_out: &'static str,
-    pub fit_width: &'static str,
-    pub fit_page: &'static str,
-    pub find: &'static str,
-    pub find_hint: &'static str,
-    pub previous: &'static str,
-    pub next: &'static str,
-    pub no_match: &'static str,
-    pub no_text: &'static str,
-    pub page: &'static str,
-    pub previous_page: &'static str,
-    pub next_page: &'static str,
-    pub actual_size: &'static str,
-    pub side: &'static str,
-    pub two_pages: &'static str,
-    pub cover: &'static str,
-    pub thumbnails: &'static str,
-    pub index: &'static str,
-    pub no_index: &'static str,
-    pub fold: &'static str,
-    pub unfold: &'static str,
-    pub page_name: &'static str,
-    pub more: &'static str,
-    pub recents: &'static str,
-    pub back: &'static str,
-    pub forward: &'static str,
-    pub full_screen: &'static str,
-    pub present: &'static str,
-    pub light: &'static str,
-    pub light_paper: &'static str,
-    pub light_sepia: &'static str,
-    pub light_night: &'static str,
-    pub light_next: &'static str,
-    pub text_size: &'static str,
-    pub scroll_bar: &'static str,
-    pub told_full: &'static str,
-    pub told_alone: &'static str,
-    pub unreadable: &'static str,
-    pub cancel: &'static str,
-    pub form_save: &'static str,
-    pub form_save_short: &'static str,
-    pub copy: &'static str,
-    pub turned: &'static str,
-    pub turn_right: &'static str,
-    pub turn_left: &'static str,
-    pub turn_told: &'static str,
-    pub turn_forbidden: &'static str,
-    pub undo: &'static str,
-    pub form_filled: &'static str,
-    pub form_saved: &'static str,
-    pub form_not_saved: &'static str,
-    pub form_original: &'static str,
-    pub form_ask: &'static str,
-    pub form_ask_more: &'static str,
-    pub form_leave: &'static str,
-    pub form_other: &'static str,
-    pub form_none: &'static str,
-    pub form_dynamic: &'static str,
-    pub form_forbidden: &'static str,
-    pub form_refused: &'static str,
-    pub form_number: &'static str,
-    pub form_like: &'static str,
-    /// How the day and the year are written in a date to follow.
-    pub form_day: &'static str,
-    pub form_year: &'static str,
-    pub form_between: &'static str,
-    pub form_least: &'static str,
-    pub form_most: &'static str,
-    pub form_long: &'static str,
-    pub form_undrawn: &'static str,
-    pub save: &'static str,
-    pub save_short: &'static str,
-    pub saved: &'static str,
-    pub save_nothing: &'static str,
-    pub save_changed: &'static str,
-    pub save_signed: &'static str,
-    pub noted: &'static str,
-    pub notes_ask: &'static str,
-    pub notes: &'static str,
-    pub no_notes: &'static str,
-    pub pens: &'static str,
-    pub pen_highlight: &'static str,
-    pub pen_underline: &'static str,
-    pub pen_strike: &'static str,
-    pub pen_comment: &'static str,
-    pub pen_words: &'static str,
-    pub pen_draw: &'static str,
-    pub pen_erase: &'static str,
-    pub pen_down: &'static str,
-    pub pen_hint: &'static str,
-    pub kind_highlight: &'static str,
-    pub kind_underline: &'static str,
-    pub kind_strike: &'static str,
-    pub kind_comment: &'static str,
-    pub kind_words: &'static str,
-    pub kind_drawing: &'static str,
-    pub kind_other: &'static str,
-    pub note_hint: &'static str,
-    pub words_hint: &'static str,
-    pub note_delete: &'static str,
-    pub note_failed: &'static str,
-    pub notes_forbidden: &'static str,
-    pub notes_cannot: &'static str,
-    pub export: &'static str,
-    pub export_word: &'static str,
-    pub name_item: &'static str,
-    pub name_title: &'static str,
-    pub name_more: &'static str,
-    pub pen_picture: &'static str,
-    pub picture_hint: &'static str,
-    pub picture_drop: &'static str,
-    pub picture_other: &'static str,
-    pub picture_failed: &'static str,
-    pub picture_told: &'static str,
-    pub kind_picture: &'static str,
-    pub picture_delete: &'static str,
-    pub menu_copy: &'static str,
-    pub menu_comment: &'static str,
-    pub menu_comment_here: &'static str,
-    pub menu_write_here: &'static str,
-    pub menu_picture: &'static str,
-    pub menu_open: &'static str,
-    pub face_sans: &'static str,
-    pub face_serif: &'static str,
-    pub face_mono: &'static str,
-    pub smaller: &'static str,
-    pub bigger: &'static str,
-    pub black: &'static str,
-    pub menu_underline: &'static str,
-    pub menu_strike: &'static str,
-    pub print: &'static str,
-    pub print_now: &'static str,
-    pub print_sending: &'static str,
-    pub print_sent: &'static str,
-    pub print_failed: &'static str,
-    pub print_forbidden: &'static str,
-    pub printer: &'static str,
-    pub printer_wait: &'static str,
-    pub printer_none: &'static str,
-    pub printer_none_more: &'static str,
-    pub copies: &'static str,
-    pub copies_less: &'static str,
-    pub copies_more: &'static str,
-    pub print_pages: &'static str,
-    pub pages_all: &'static str,
-    pub pages_here: &'static str,
-    pub pages_some: &'static str,
-    pub range_hint: &'static str,
-    pub range_beyond: &'static str,
-    pub range_unclear: &'static str,
-    pub two_sided: &'static str,
-    pub one_sided_only: &'static str,
-    pub ink: &'static str,
-    pub ink_colour: &'static str,
-    pub ink_grey: &'static str,
-    pub print_notes: &'static str,
-    pub print_more: &'static str,
-    pub paper: &'static str,
-    pub per_side: &'static str,
-    pub booklet: &'static str,
-    pub booklet_more: &'static str,
-    pub print_size: &'static str,
-    pub size_fit: &'static str,
-    pub size_actual: &'static str,
-    pub sheets: &'static str,
-    pub side_previous: &'static str,
-    pub side_next: &'static str,
-    pub colours: [&'static str; 5],
+use std::sync::OnceLock;
+
+macro_rules! words {
+    ($($name:ident)*) => {
+        #[derive(Clone, Copy)]
+        pub struct Words {
+            $(pub $name: &'static str,)*
+            pub colours: [&'static str; 5],
+        }
+
+        impl Words {
+            /// Every text with the keys as a Mac has them.
+            fn on_mac(self) -> Self {
+                Self { $($name: mac_keys(self.$name),)* ..self }
+            }
+        }
+    };
+}
+
+words! {
+    open
+    minimize
+    maximize
+    restore
+    close
+    empty
+    drop
+    loading
+    locked
+    password
+    wrong
+    unlock
+    zoom
+    view
+    zoom_in
+    zoom_out
+    fit_width
+    fit_page
+    find
+    find_hint
+    previous
+    next
+    no_match
+    no_text
+    page
+    previous_page
+    next_page
+    actual_size
+    side
+    two_pages
+    cover
+    thumbnails
+    index
+    no_index
+    fold
+    unfold
+    page_name
+    more
+    recents
+    back
+    forward
+    full_screen
+    present
+    light
+    light_paper
+    light_sepia
+    light_night
+    light_next
+    text_size
+    scroll_bar
+    told_full
+    told_alone
+    unreadable
+    cancel
+    form_save
+    form_save_short
+    copy
+    turned
+    turn_right
+    turn_left
+    turn_told
+    turn_forbidden
+    undo
+    form_filled
+    form_saved
+    form_not_saved
+    form_original
+    form_ask
+    form_ask_more
+    form_leave
+    form_other
+    form_none
+    form_dynamic
+    form_forbidden
+    form_refused
+    form_number
+    form_like
+    form_day
+    form_year
+    form_between
+    form_least
+    form_most
+    form_long
+    form_undrawn
+    save
+    save_short
+    saved
+    save_nothing
+    save_changed
+    save_signed
+    noted
+    notes_ask
+    notes
+    no_notes
+    pens
+    pen_highlight
+    pen_underline
+    pen_strike
+    pen_comment
+    pen_words
+    pen_draw
+    pen_erase
+    pen_down
+    pen_hint
+    kind_highlight
+    kind_underline
+    kind_strike
+    kind_comment
+    kind_words
+    kind_drawing
+    kind_other
+    note_hint
+    words_hint
+    note_delete
+    note_failed
+    notes_forbidden
+    notes_cannot
+    export
+    export_word
+    name_item
+    name_title
+    name_more
+    pen_picture
+    picture_hint
+    picture_drop
+    picture_other
+    picture_failed
+    picture_told
+    kind_picture
+    picture_delete
+    menu_copy
+    menu_comment
+    menu_comment_here
+    menu_write_here
+    menu_picture
+    menu_open
+    face_sans
+    face_serif
+    face_mono
+    smaller
+    bigger
+    black
+    menu_underline
+    menu_strike
+    print
+    print_now
+    print_sending
+    print_sent
+    print_failed
+    print_forbidden
+    printer
+    printer_wait
+    printer_none
+    printer_none_more
+    copies
+    copies_less
+    copies_more
+    print_pages
+    pages_all
+    pages_here
+    pages_some
+    range_hint
+    range_beyond
+    range_unclear
+    two_sided
+    one_sided_only
+    ink
+    ink_colour
+    ink_grey
+    print_notes
+    print_more
+    paper
+    per_side
+    booklet
+    booklet_more
+    print_size
+    size_fit
+    size_actual
+    sheets
+    side_previous
+    side_next
+    services
+    hide_app
+    hide_others
+    show_all
+    quit
+    menu_file
+    menu_edit
+    menu_go
+    close_window
+    redo
+    first_page
+    last_page
+}
+
+/// How the keys of the other systems are called on a Mac, and those that are others there: F11 and the like are taken by
+/// the system. The longer ones come first.
+const MAC_KEYS: [(&str, &str); 9] = [
+    ("Ctrl+Shift+", "⇧⌘"),
+    ("Ctrl++", "⌘+"),
+    ("Ctrl+", "⌘"),
+    ("Alt+←", "⌘["),
+    ("Alt+→", "⌘]"),
+    ("F11", "⌃⌘F"),
+    ("(F5)", "(⇧⌘F)"),
+    ("(F6)", "(⇧⌘A)"),
+    ("(F9)", "(⌥⌘S)"),
+];
+
+/// The key to copy, beside its line in the menu of the right button.
+pub const COPY: &str = if cfg!(target_os = "macos") { "⌘C" } else { "Ctrl+C" };
+
+/// Each text becomes another only once: `words` keeps them.
+fn mac_keys(text: &'static str) -> &'static str {
+    let mac = MAC_KEYS
+        .iter()
+        .fold(text.to_owned(), |text, (key, on_mac)| text.replace(key, on_mac));
+    if mac == text { text } else { mac.leak() }
 }
 
 const IT: Words = Words {
@@ -369,6 +422,18 @@ const IT: Words = Words {
     sheets: "Fogli: #",
     side_previous: "Facciata precedente",
     side_next: "Facciata successiva",
+    services: "Servizi",
+    hide_app: "Nascondi Velina",
+    hide_others: "Nascondi altre",
+    show_all: "Mostra tutte",
+    quit: "Esci da Velina",
+    menu_file: "File",
+    menu_edit: "Modifica",
+    menu_go: "Vai",
+    close_window: "Chiudi finestra",
+    redo: "Ripristina",
+    first_page: "Prima pagina",
+    last_page: "Ultima pagina",
     colours: ["Giallo", "Verde", "Blu", "Rosa", "Arancione"],
 };
 
@@ -554,16 +619,61 @@ const EN: Words = Words {
     sheets: "Sheets: #",
     side_previous: "Previous side",
     side_next: "Next side",
+    services: "Services",
+    hide_app: "Hide Velina",
+    hide_others: "Hide others",
+    show_all: "Show all",
+    quit: "Quit Velina",
+    menu_file: "File",
+    menu_edit: "Edit",
+    menu_go: "Go",
+    close_window: "Close window",
+    redo: "Redo",
+    first_page: "First page",
+    last_page: "Last page",
     colours: ["Yellow", "Green", "Blue", "Pink", "Orange"],
 };
 
-pub fn words() -> Words {
-    let lang = ["LC_ALL", "LC_MESSAGES", "LANG"]
+/// What the system speaks, as "it-IT" or "it_IT.UTF-8".
+fn language() -> String {
+    // Windows and macOS do not tell a program through the environment.
+    #[cfg(not(target_os = "linux"))]
+    let said = sys_locale::get_locale();
+    #[cfg(target_os = "linux")]
+    let said = ["LC_ALL", "LC_MESSAGES", "LANG"]
         .iter()
         .find_map(|name| std::env::var(name).ok().filter(|v| !v.is_empty()));
-    if lang.is_some_and(|l| l.starts_with("it")) {
-        IT
-    } else {
-        EN
+    said.unwrap_or_default()
+}
+
+pub fn words() -> Words {
+    static WORDS: OnceLock<Words> = OnceLock::new();
+    *WORDS.get_or_init(|| {
+        let words = if language().starts_with("it") { IT } else { EN };
+        if cfg!(target_os = "macos") {
+            words.on_mac()
+        } else {
+            words
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_mac_has_its_own_keys() {
+        let w = EN.on_mac();
+        assert_eq!(
+            [w.open, w.zoom_in, w.zoom_out],
+            ["Open (⌘O)", "Zoom in (⌘+)", "Zoom out (⌘-)"]
+        );
+        assert_eq!([w.form_save, w.back], ["Save as (⇧⌘S)", "Go back (⌘[)"]);
+        assert_eq!(
+            [w.full_screen, w.present, w.close],
+            ["Full screen (⌃⌘F)", "Presentation (⇧⌘F)", EN.close]
+        );
+        assert_eq!(IT.on_mac().side, "Miniature, indice e note (⌥⌘S)");
     }
 }
