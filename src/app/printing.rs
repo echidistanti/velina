@@ -16,6 +16,7 @@ use std::sync::mpsc;
 /// The room for the sheet, and how wide what is to be chosen is.
 const SHEET: (f32, f32) = (320.0, 420.0);
 const CHOICES: f32 = 340.0;
+const TALL: f32 = 570.0;
 /// More copies than this are most likely a slip of the finger.
 const MOST: u32 = 999;
 
@@ -397,6 +398,9 @@ impl Velina {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
+                    // The mark of what the keyboard is on goes a little out of it.
+                    .px(u(3.0))
+                    .mx(u(-3.0))
                     .gap(u(10.0))
                     .children(choices),
             )
@@ -407,7 +411,8 @@ impl Velina {
             .role(Role::Dialog)
             .aria_label(w.print_now)
             .key_context("Printing")
-            .max_h(u(room.height - 24.0))
+            // Always as high, whatever is open in it.
+            .h(u((room.height - 24.0).min(TALL)))
             .items_stretch()
             .p(u(20.0))
             .gap(u(20.0))
@@ -465,8 +470,7 @@ impl Velina {
             .flex_shrink_0()
             .overflow_hidden()
             .bg(gpui_kit::white())
-            .shadow_md()
-            .when(sheet.is_none(), |s| s.opacity(0.4))
+            .map(|s| if sheet.is_some() { s.shadow_md() } else { s.opacity(0.4) })
             .children(picture.map(|picture| img(picture).size_full()));
         let (side, sides) = (printing.side, printing.sheets.len());
         let step =
@@ -614,6 +618,8 @@ impl Velina {
             .flex()
             .items_center()
             .gap(u(4.0))
+            .px(u(4.0))
+            .mx(u(-4.0))
             .rounded(u(6.0))
             .hover(move |s| s.bg(p.hover))
             .child(icon(if open { "down" } else { "next" }, 16.0, p.muted))
