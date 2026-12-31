@@ -508,12 +508,23 @@ impl Velina {
             }
             return false;
         }
+        // A field is drawn over the notes, and would hide them.
+        let field = self.spot_under(at);
+        if tool == Tool::Words && field.is_some() {
+            return false;
+        }
         // Or the window would take the keyboard back from what is written.
         window.prevent_default();
         self.focus.focus(window, cx);
-        let Some((page, at)) = on else {
+        let Some((page, mut at)) = on else {
             return true;
         };
+        if let State::Open(doc) = &self.state
+            && let Some((spot, _)) = field.and_then(|ix| doc.form()?.at(ix))
+            && tool == Tool::Comment
+        {
+            at[0] = spot.rect[2] + 4.0;
+        }
         match tool {
             // The first press is to be done with the one before.
             Tool::Comment if !busy => self.write_about(

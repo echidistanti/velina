@@ -202,7 +202,7 @@ impl Velina {
     }
 
     /// The field under a point of the window.
-    fn spot_under(&self, at: Point<Pixels>) -> Option<usize> {
+    pub(super) fn spot_under(&self, at: Point<Pixels>) -> Option<usize> {
         let State::Open(doc) = &self.state else {
             return None;
         };
