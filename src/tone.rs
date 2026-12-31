@@ -44,7 +44,11 @@ impl Tone {
             (Self::Night, false) => {
                 // Dark for light and light for dark, but red stays red and blue blue.
                 let turn = 255 - i32::from(rgb[0].max(rgb[1]).max(rgb[2])) - i32::from(rgb[0].min(rgb[1]).min(rgb[2]));
-                rgb.map(|c| (DARK + (i32::from(c) + turn) * (LIGHT - DARK) / 255) as u8)
+                // A bright yellow is light, whatever its colours say: left so, letters on a highlight would not be read.
+                let [r, g, b] = rgb.map(i32::from);
+                let bright = 255 - 2 * (r * 54 + g * 183 + b * 19) / 256;
+                let turn = if bright < turn { (turn + 3 * bright) / 4 } else { turn };
+                rgb.map(|c| (DARK + (i32::from(c) + turn).max(0) * (LIGHT - DARK) / 255) as u8)
             }
         }
     }
@@ -92,5 +96,14 @@ mod tests {
         let mut picture = [255, 255, 255, 7];
         Tone::Sepia.light(&mut picture, false);
         assert_eq!(picture, [0xcc, 0xe6, 0xf4, 7]);
+    }
+
+    #[test]
+    fn a_highlight_is_dark_at_night_under_light_letters() {
+        for marked in [[255, 255, 0], [255, 232, 143], [0, 255, 0], [169, 220, 255]] {
+            let [r, g, b] = Tone::Night.of(marked, false).map(i32::from);
+            let light = (r * 54 + g * 183 + b * 19) / 256;
+            assert!((40..125).contains(&light), "{marked:?} gives {light}");
+        }
     }
 }

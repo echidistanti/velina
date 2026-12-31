@@ -1111,7 +1111,7 @@ impl Velina {
                 .child(icon("save", 16.0, p.text))
                 .child(text(w.export, 13.0, p.text)),
             true,
-            Some(w.export_tip.into()),
+            None,
             move |_, window, cx| {
                 let _ = app.update(cx, |app, cx| app.export_notes(window, cx));
             },
