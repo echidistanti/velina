@@ -501,7 +501,9 @@ mod tests {
 
     #[test]
     fn what_changes_between_two_forms_is_told() {
-        let before = read(&file());
+        let mut before = read(&file());
+        // The first change also works out the total, on the first page.
+        write(&mut before, "name", "Mario Rossi").expect("some text");
         let mut after = before.clone();
         assert_eq!(before.changes(&after), (None, vec![]));
         write(&mut after, "place", "Napoli").expect("some text");
