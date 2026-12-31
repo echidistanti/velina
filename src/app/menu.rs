@@ -12,7 +12,7 @@ use gpui_kit::{Anchor, FontWeight, WeakEntity};
 use std::path::Path;
 
 /// The side of a file read lately, in the window with nothing in it, and the room between two.
-const TILE: f32 = 168.0;
+const TILE: f32 = 152.0;
 const BETWEEN: f32 = 16.0;
 
 /// The sizes of the text of the window, in hundredths.
@@ -217,13 +217,13 @@ impl Velina {
                     .w_full()
                     .max_w(u(wide))
                     .items_center()
-                    .py(u(28.0))
+                    .py(u(20.0))
                     .rounded(u(18.0))
                     .border_2()
                     .border_dashed()
                     .border_color(p.edge.opacity(0.6))
                     .bg(p.panel)
-                    .child(icon("drop", 112.0, p.accent))
+                    .child(icon("drop", 100.0, p.accent))
                     .child(text(words, 18.0, ink).mt(u(12.0)).mb(u(18.0)).px(u(16.0)).text_center())
                     .child(open),
             )
@@ -231,7 +231,7 @@ impl Velina {
                 s.child(
                     v_flex()
                         .flex_shrink_0()
-                        .mt(u(28.0))
+                        .mt(u(22.0))
                         .w_full()
                         .max_w(u(wide))
                         .child(
