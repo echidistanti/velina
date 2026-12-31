@@ -91,6 +91,11 @@ impl Reading {
         }
     }
 
+    /// Whether there is a letter at a point of a page.
+    pub fn on_letter(&self, page: usize, [x, y]: [f32; 2]) -> bool {
+        self.texts.get(&page).is_some_and(|text| text.glyph_at(x, y).is_some())
+    }
+
     fn has(&self, page: usize) -> bool {
         self.texts.contains_key(&page) || self.far.contains_key(&page)
     }
@@ -459,11 +464,19 @@ impl Velina {
                         let _ = wheel.update(cx, |app, cx| app.wheeled(event, cx));
                     }
                 });
+                let under = hitbox.clone();
                 let down = app.clone();
                 window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
                     if phase == DispatchPhase::Bubble && event.button == MouseButton::Left && hitbox.is_hovered(window)
                     {
                         let _ = down.update(cx, |app, cx| app.pressed(event, bounds, window, cx));
+                    }
+                });
+                let menu = app.clone();
+                window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
+                    if phase == DispatchPhase::Bubble && event.button == MouseButton::Right && under.is_hovered(window)
+                    {
+                        let _ = menu.update(cx, |app, cx| app.open_pages_menu(event.position, window, cx));
                     }
                 });
                 let drag = app.clone();

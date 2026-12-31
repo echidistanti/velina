@@ -4,9 +4,10 @@
 use crate::draft::Draft;
 use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader};
 use pdfcraft_annot::{self as annot, AnnotError, Markup, Meta, NewAnnotation, NoteIcon, Shape, Style, StyleChange};
-use pdfcraft_annot::{Summary, appearance};
-use pdfcraft_cos::{Dict, Document as Cos, Object, PdfString, Stream, pdf_date};
+use pdfcraft_annot::{Summary, appearance, text_style};
+use pdfcraft_cos::{Dict, Document as Cos, ObjRef, Object, PdfString, Stream, pdf_date};
 use pdfcraft_render::{PageInfo, PageText};
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fmt::Display;
 use std::io::Cursor;
@@ -23,8 +24,47 @@ pub type Rect = [f32; 4];
 /// The corners of a line of text as it is read: top left, top right, bottom left, bottom right.
 pub type Quad = [Point; 4];
 
-/// The size of the letters of what is written on the page, in points.
-pub const LETTERS: f32 = 12.0;
+/// The sizes of letters to choose from for what is written on a page, in points.
+pub const SIZES: [u32; 12] = [8, 9, 10, 11, 12, 14, 16, 18, 24, 32, 48, 72];
+
+/// The letters to write with on a page: the ones every PDF program has, so that nothing has to be put in the file.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+pub enum Face {
+    #[default]
+    Sans,
+    Serif,
+    Mono,
+}
+
+impl Face {
+    pub const ALL: [Self; 3] = [Self::Sans, Self::Serif, Self::Mono];
+
+    /// What the file calls it.
+    fn code(self) -> &'static str {
+        match self {
+            Self::Sans => "Helv",
+            Self::Serif => "TiRo",
+            Self::Mono => "Cour",
+        }
+    }
+
+    fn of(code: &str) -> Self {
+        // Bold and slanted ones have names of their own, that begin in the same way.
+        match code.get(..2) {
+            Some("Ti") => Self::Serif,
+            Some("Co") => Self::Mono,
+            _ => Self::Sans,
+        }
+    }
+
+    fn long(self, line: &str, size: f64) -> f64 {
+        match text_style::resource_face(self.code()) {
+            Some(face) => appearance::text_width_in(face, line, size),
+            None => appearance::text_width(line, size),
+        }
+    }
+}
+
 /// The room around them in their box, on each side.
 pub const ROOM: f32 = 2.0;
 /// How thick a drawing is, in points.
@@ -99,6 +139,8 @@ pub struct Note {
     pub replies: Vec<(String, String)>,
     /// Not to be changed, says who made it.
     pub locked: bool,
+    /// The letters of what is written on the page, and their size in points.
+    pub letters: Option<(Face, f32)>,
 }
 
 /// A picture is not kept bigger than this on either side: more would only weigh on the file.
@@ -193,8 +235,8 @@ impl Picture {
 pub enum New {
     Mark(Kind, Vec<Quad>),
     Comment(Point),
-    /// Where the words begin, and how wide they can be.
-    Words(Point, f32),
+    /// Where the words begin, how wide they can be, and in what letters.
+    Words(Point, f32, Face, f32),
     Drawing(Vec<Vec<Point>>),
 }
 
@@ -241,9 +283,29 @@ fn place(s: &Summary, sheet: &PageInfo) -> Rect {
     [x, y, x + (x1 - x0) / unit, y + (y1 - y0) / unit]
 }
 
+/// Where a note is in the file.
+fn reference(cos: &Cos, pages: &[ObjRef], page: usize, index: usize) -> Option<ObjRef> {
+    let page = cos.get(*pages.get(page)?);
+    let notes = cos.resolve(page.as_dict()?.get(b"Annots")?);
+    notes.as_array()?.get(index)?.as_ref()
+}
+
 /// The notes of the file, down the pages. The answers go with what they answer to.
 pub fn list(cos: &Cos, sheets: &[PageInfo]) -> Vec<Note> {
     let all = annot::summaries(cos);
+    let written = all.iter().any(|s| s.subtype == "FreeText");
+    let pages = if written {
+        annot::page_refs(cos).unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let letters = |s: &Summary, sheet: &PageInfo| {
+        let note = cos.get(reference(cos, &pages, s.page, s.index)?);
+        let note = note.as_dict()?;
+        let style = text_style::text_style(note, text_style::dr_face(cos, note));
+        let face = Face::of(text_style::resource_name(style.face));
+        Some((face, (style.size / unit(sheet)) as f32))
+    };
     let mut notes: Vec<Note> = all
         .iter()
         .filter(|s| s.parent.is_none())
@@ -269,6 +331,11 @@ pub fn list(cos: &Cos, sheets: &[PageInfo]) -> Vec<Note> {
                 words: s.contents.clone().unwrap_or_default(),
                 replies: Vec::new(),
                 locked: s.locked,
+                letters: if s.subtype == "FreeText" {
+                    letters(s, sheet)
+                } else {
+                    None
+                },
             })
         })
         .collect();
@@ -422,16 +489,38 @@ pub fn markdown(
 }
 
 /// The box of what is written on a page, no wider than the room there is.
-fn boxed(words: &str, letters: f64, wide: f64) -> (f64, f64) {
+fn boxed(words: &str, face: Face, letters: f64, wide: f64) -> (f64, f64) {
     let room = 2.0 * f64::from(ROOM);
     let longest = words
         .lines()
-        .map(|line| appearance::text_width(line, letters))
+        .map(|line| face.long(line, letters))
         .fold(letters, f64::max);
     // A little more than they take, or the last word would go on a line of its own.
     let inner = (longest + 0.5).min((wide - room).max(letters));
     let lines = appearance::wrap(words, letters, inner);
     (inner + room, appearance::text_lines_height(&lines, letters) + room)
+}
+
+fn letter(cos: &mut Cos, page: usize, index: usize, face: Face, size: f64, meta: &Meta) -> Result<(), AnnotError> {
+    let missing = AnnotError::NoSuchAnnotation { page, index };
+    let place = reference(cos, &annot::page_refs(cos)?, page, index).ok_or(missing)?;
+    cos.update_dict(place, |note| {
+        let look = note.get(b"DA").and_then(Object::as_string).map(PdfString::to_text);
+        // "0 0 1 rg /Helv 12 Tf": the word before the size is the one to change.
+        let mut look: Vec<String> = look.unwrap_or_default().split_whitespace().map(str::to_owned).collect();
+        let name = look
+            .iter()
+            .position(|word| word == "Tf")
+            .and_then(|at| at.checked_sub(2));
+        if let Some(name) = name.and_then(|at| look.get_mut(at)) {
+            *name = format!("/{}", face.code());
+        }
+        note.set(b"DA".to_vec(), PdfString::text(&look.join(" ")));
+        // These say the same in other words, and are written again with the size.
+        note.remove(b"DS");
+        note.remove(b"RC");
+    })?;
+    annot::set_font_size(cos, page, index, size, meta)
 }
 
 /// A letter that cannot be drawn among what is written on a page: there, "?" would be seen.
@@ -485,6 +574,7 @@ impl Draft {
         let user = |[x, y]: Point| sheet.view_to_user_f64(f64::from(x), f64::from(y));
         let unit = unit(&sheet);
         let mut style = Style::default();
+        let mut lettered = None;
         let (kind, shape) = match new {
             New::Mark(kind, quads) => {
                 let quads = quads.into_iter().map(|quad| {
@@ -509,14 +599,15 @@ impl Draft {
                 let icon = NoteIcon::Comment;
                 (Kind::Comment, Shape::Note { at: user(at), icon })
             }
-            New::Words([x, y], wide) => {
-                let (w, h) = boxed(words, f64::from(LETTERS), f64::from(wide));
+            New::Words([x, y], wide, face, size) => {
+                lettered = Some((face, size));
+                let (w, h) = boxed(words, face, f64::from(size), f64::from(wide));
                 style.width = 0.0;
                 (
                     Kind::Words,
                     Shape::TextBox {
                         rect: user_rect([x, y, x + w as f32, y + h as f32], &sheet),
-                        font_size: f64::from(LETTERS) * unit,
+                        font_size: f64::from(size) * unit,
                     },
                 )
             }
@@ -543,7 +634,38 @@ impl Draft {
             contents: words.to_owned(),
             author: author.to_owned(),
         };
-        self.change(|cos, meta| annot::add_annotation(cos, &new, meta))
+        self.change(|cos, meta| {
+            let index = annot::add_annotation(cos, &new, meta)?;
+            if let Some((face, size)) = lettered.filter(|(face, _)| *face != Face::Sans) {
+                letter(cos, page, index, face, f64::from(size) * unit, meta)?;
+            }
+            Ok(index)
+        })
+    }
+
+    /// Writes the words of a note in other letters, no wider than that.
+    pub fn letter(&mut self, page: usize, index: usize, face: Face, size: f32, wide: f32) -> Result<(), String> {
+        let (Some(sheet), Some(note)) = (self.sheets.get(page).cloned(), self.find(page, index).cloned()) else {
+            return Err("no such note".into());
+        };
+        let (w, h) = boxed(&note.words, face, f64::from(size), f64::from(wide));
+        let [x, y, ..] = note.rect;
+        let rect = user_rect([x, y, x + w as f32, y + h as f32], &sheet);
+        self.change(|cos, meta| {
+            // As big as it needs to be: by itself a box grows, and never gets smaller.
+            annot::set_rect(cos, page, index, rect, meta)?;
+            letter(cos, page, index, face, f64::from(size) * unit(&sheet), meta)
+        })
+    }
+
+    /// Moves a note by so much across and down the page.
+    pub fn shift(&mut self, page: usize, index: usize, by: Point) -> Result<(), String> {
+        let Some(sheet) = self.sheets.get(page).cloned() else {
+            return Err("no such page".into());
+        };
+        let [ax, ay] = sheet.view_to_user_f64(0.0, 0.0);
+        let [bx, by] = sheet.view_to_user_f64(f64::from(by[0]), f64::from(by[1]));
+        self.change(|cos, meta| annot::move_annotation(cos, page, index, bx - ax, by - ay, meta))
     }
 
     /// Puts a picture on a page, upright as the page is seen.
@@ -714,7 +836,7 @@ mod tests {
         draft
             .note(1, New::Comment([100.0, 200.0]), 0, "why?", "")
             .expect("made");
-        let words = New::Words([50.0, 300.0], 200.0);
+        let words = New::Words([50.0, 300.0], 200.0, Face::Serif, 14.0);
         draft.note(1, words, 2, "è così\nor not", "").expect("made");
         let line = vec![vec![[60.0, 400.0], [160.0, 400.0]], vec![[80.0, 420.0]]];
         draft.note(1, New::Drawing(line), 3, "", "").expect("made");
@@ -725,6 +847,7 @@ mod tests {
         let [x, y, right, _] = after.notes[1].rect;
         assert!((x - 50.0).abs() < 0.1 && (y - 300.0).abs() < 0.1 && right < 120.0);
         assert_eq!(after.notes[1].words, "è così\nor not");
+        assert_eq!(after.notes[1].letters, Some((Face::Serif, 14.0)));
         assert!(under(&after.notes, 1, [110.0, 210.0]).is_some_and(|n| n.kind == Kind::Comment));
         assert!(under(&after.notes, 0, [110.0, 210.0]).is_none());
     }
@@ -743,6 +866,39 @@ mod tests {
         draft.delete(0, at).expect("deleted");
         assert!(draft.notes.is_empty());
         assert!(draft.reword(0, at, "three").is_err());
+    }
+
+    #[test]
+    fn a_note_moves_and_its_letters_change() {
+        let path = file("noted.pdf");
+        for page in [0, 1] {
+            let mut draft = read(&path);
+            let new = New::Words([100.0, 300.0], 200.0, Face::Sans, 24.0);
+            let at = draft.note(page, new, 0, "two words", "").expect("made");
+            let big = draft.find(page, at).expect("it is there").rect;
+            draft.letter(page, at, Face::Mono, 10.0, 200.0).expect("changed");
+            draft.shift(page, at, [30.0, -50.0]).expect("moved");
+            let after = saved(&draft, &path);
+            let note = after.find(page, at).expect("it is there");
+            assert_eq!(note.letters, Some((Face::Mono, 10.0)));
+            let [x0, y0, x1, y1] = note.rect;
+            assert!((x0 - 130.0).abs() < 0.2 && (y0 - 250.0).abs() < 0.2, "{note:?}");
+            assert!(
+                x1 - x0 < big[2] - big[0] && y1 - y0 < big[3] - big[1],
+                "{note:?} {big:?}"
+            );
+        }
+        // A comment too, on a page that lies on its side.
+        let mut draft = read(&path);
+        let (at, was) = draft
+            .notes
+            .iter()
+            .find(|n| n.page == 1 && n.kind == Kind::Comment)
+            .map(|n| (n.index, n.rect))
+            .expect("it is there");
+        draft.shift(1, at, [15.0, 25.0]).expect("moved");
+        let now = draft.find(1, at).expect("it is there").rect;
+        assert!(close(now, [was[0] + 15.0, was[1] + 25.0, was[2] + 15.0, was[3] + 25.0]));
     }
 
     #[test]
@@ -801,7 +957,7 @@ mod tests {
         let note = draft.find(1, index).expect("it is there");
         assert!(close(note.parts[0], text.line_rects(found.clone())[0]));
         assert_eq!(phrase(&text, &note.parts), text.text_of(found));
-        let words = New::Words([40.0, 60.0], 300.0);
+        let words = New::Words([40.0, 60.0], 300.0, Face::Sans, 12.0);
         let index = draft.note(1, words, 0, "written here", "").expect("made");
         let [x0, y0, x1, y1] = draft.find(1, index).expect("it is there").rect;
         assert!((x0 - 40.0).abs() < 0.1 && (y0 - 60.0).abs() < 0.1 && x1 - x0 > y1 - y0);

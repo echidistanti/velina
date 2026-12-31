@@ -1,6 +1,6 @@
 //! The column on the left: the pages in small, or the index of the PDF.
 
-use super::{State, Velina};
+use super::{State, Velina, menu};
 use crate::document::{self, Document, Thumb};
 use crate::look::{self, Pal, icon, press, text, u};
 use crate::memory::Settings;
@@ -9,8 +9,8 @@ use crate::turn::Turn;
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, Context, FontWeight, MouseButton, RenderImage, Role, ScrollStrategy, SharedString,
-    UniformListScrollHandle, Window, div, img, px, uniform_list,
+    AnyElement, Context, CursorStyle, FontWeight, MouseButton, MouseMoveEvent, RenderImage, Role, ScrollStrategy,
+    SharedString, UniformListScrollHandle, Window, div, img, px, uniform_list,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::hash_map::Entry;
@@ -18,9 +18,8 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::sync::{Arc, mpsc};
 
-pub const WIDTH: f32 = 220.0;
-/// The room for a page in small.
-const BOX: (f32, f32) = (140.0, 168.0);
+/// How wide the column is until it is pulled, and the least and the most it can be.
+pub const COLUMN: (f32, f32, f32) = (220.0, 190.0, 480.0);
 /// The pictures kept before and after the ones in view.
 const KEPT: usize = 40;
 
@@ -53,6 +52,46 @@ pub struct Side {
 }
 
 impl Velina {
+    /// The room for a page in small: it grows with the column.
+    fn small_room(&self) -> (f32, f32) {
+        let wide = self.side_width - 80.0;
+        (wide, wide * 1.2)
+    }
+
+    /// The mouse moves with the edge of the column in hand.
+    pub(super) fn pull_side(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((from, was)) = self.pulling else {
+            return;
+        };
+        if event.pressed_button != Some(MouseButton::Left) {
+            // The button came up out of the window.
+            self.release_side(window, cx);
+            return;
+        }
+        let one = 16.0 / f32::from(window.rem_size());
+        let by = f32::from(event.position.x - from) * one;
+        // The pages keep at least a part of the window.
+        let most = (f32::from(window.viewport_size().width) * one * 0.6).clamp(COLUMN.1, COLUMN.2);
+        let wide = (was + by).round().clamp(COLUMN.1, most);
+        if wide != self.side_width {
+            self.side_width = wide;
+            cx.notify();
+        }
+    }
+
+    pub(super) fn release_side(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.pulling.take().is_none() {
+            return;
+        }
+        let wide = self.side_width;
+        if wide != cx.global::<Settings>().column {
+            // As sharp as they are big now.
+            self.forget_small(window, cx);
+            menu::set(|settings| settings.column = wide, cx);
+        }
+        cx.notify();
+    }
+
     /// Has the small pages drawn again.
     pub(super) fn forget_small(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         for (_, small) in self.column.small.drain() {
@@ -126,6 +165,32 @@ impl Velina {
         let indexed = matches!(&self.state, State::Open(doc) if doc.has_text());
         let tab = if indexed { tab } else { Tab::Pages };
         let floating = self.floating;
+        let app = cx.entity().downgrade();
+        let pulled = self.pulling.is_some();
+        let edge = div()
+            .id("side-edge")
+            .absolute()
+            .top_0()
+            .right_0()
+            .w(u(6.0))
+            .h_full()
+            .cursor(CursorStyle::ResizeLeftRight)
+            .occlude()
+            .when(pulled, |s| s.bg(p.edge.opacity(0.5)))
+            .hover(move |s| s.bg(p.edge.opacity(0.5)))
+            .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+                // Or the window would take the keyboard from where it is.
+                window.prevent_default();
+                cx.stop_propagation();
+                let _ = app.update(cx, |app, cx| {
+                    // Pressed twice, it goes back as it was at first.
+                    if event.click_count == 2 {
+                        app.side_width = COLUMN.0;
+                    }
+                    app.pulling = Some((event.position.x, app.side_width));
+                    cx.notify();
+                });
+            });
         let body = match tab {
             Tab::Pages => self.pages_list(cx),
             Tab::Index => self.index_list(p, cx),
@@ -149,7 +214,8 @@ impl Velina {
             .child(end());
         Some(
             v_flex()
-                .w(u(WIDTH))
+                .relative()
+                .w(u(self.side_width))
                 .h_full()
                 .flex_shrink_0()
                 .bg(p.panel)
@@ -166,6 +232,7 @@ impl Velina {
                         .when(indexed, |s| s.pt(u(6.0)))
                         .child(body),
                 )
+                .child(edge)
                 .into_any_element(),
         )
     }
@@ -192,17 +259,10 @@ impl Velina {
                 .rounded_t(u(7.0))
                 .border_color(p.line)
                 .aria_selected(on)
-                .when(on, |s| {
-                    let mark = div().absolute().top_0().left(u(10.0)).right(u(10.0)).h(px(2.0));
-                    s.bg(p.panel)
-                        .border_t_1()
-                        .border_l_1()
-                        .border_r_1()
-                        .child(mark.rounded_full().bg(p.accent))
-                })
+                .when(on, |s| s.bg(p.panel).border_t_1().border_l_1().border_r_1())
                 .when(!on, |s| s.border_b_1().hover(move |s| s.bg(p.hover)))
                 .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-                .child(text(name, 12.5, if on { p.accent } else { p.muted }).whitespace_nowrap()),
+                .child(text(name, 12.5, if on { p.text } else { p.muted }).whitespace_nowrap()),
             true,
             None,
             move |_, _, cx| {
@@ -259,7 +319,8 @@ impl Velina {
             &self.column.wants,
             self.column.small.contains_key(&ix),
         ) {
-            let width = w * (BOX.0 / w).min(BOX.1 / h) * window.scale_factor();
+            let room = self.small_room();
+            let width = w * (room.0 / w).min(room.1 / h) * window.scale_factor();
             // With the thread gone the pages stay as they are, and can still be pressed.
             let _ = wants.send((
                 ix,
@@ -281,7 +342,8 @@ impl Velina {
         };
         let &(w, h) = doc.pages.get(ix)?;
         let paper = cx.global::<Settings>().tone.paper(!doc.has_text());
-        let fit = (BOX.0 / w).min(BOX.1 / h);
+        let room = self.small_room();
+        let fit = (room.0 / w).min(room.1 / h);
         if let Entry::Vacant(none) = self.column.small.entry(ix) {
             none.insert(Small::Asked);
             self.ask_small(ix, window);
@@ -308,7 +370,7 @@ impl Velina {
         Some(press(
             look::control(("small", ix), Role::Button, name, true, p)
                 .w_full()
-                .h(u(BOX.1 + 36.0))
+                .h(u(room.1 + 36.0))
                 .flex()
                 .flex_col()
                 .items_center()

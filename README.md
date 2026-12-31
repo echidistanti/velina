@@ -46,9 +46,9 @@ Written in Rust. <i>Velina</i> is Italian for tissue paper: so thin that you see
 
 ## Notes that stay in the PDF
 
-Select some text and pick a colour: it is highlighted. Underline, strike out, leave a comment, write on the page, draw by hand, and take it back with the eraser or with <kbd>Ctrl</kbd>+<kbd>Z</kbd>. <kbd>Ctrl</kbd>+<kbd>S</kbd> writes it all in the file, as any other PDF program reads it.
+Select some text and press the right button: highlight it in five colours, underline it, strike it out, or comment it. The same button elsewhere on the page leaves a comment there, writes on it in the letters and size you like, or puts a picture. To draw by hand, to erase or to mark one line after the other there is a bar with the tools, behind the pencil. Comments, words and drawings are dragged where you want them, and <kbd>Ctrl</kbd>+<kbd>Z</kbd> takes back anything. <kbd>Ctrl</kbd>+<kbd>S</kbd> writes it all in the file, as any other PDF program reads it.
 
-The same bar puts a picture on the page, such as your signature in a PNG with a transparent ground: press where it goes, drag it, size it by a corner. Velina remembers it for the next time. It is the picture of a signature, and not a digital one.
+A picture can be your signature, in a PNG with a transparent ground: put it there, drag it, size it by a corner. Velina remembers it for the next time. It is the picture of a signature, and not a digital one.
 
 The notes are listed in the column on the left, one press away from their page, and *Export the notes* puts them in a Markdown file: page by page, the phrases you marked and what you said of them.
 
@@ -69,7 +69,8 @@ Type where the form wants it, go on with <kbd>Tab</kbd>, undo with <kbd>Ctrl</kb
 - **It opens at once.** Pages are drawn as you reach them, and a comic is read one page at a time however big the file is.
 - **It remembers.** Every file opens again where you left it, with its zoom, its layout and its rotation.
 - **Two pages side by side.** With the cover on its own if you like, as a book or a comic wants.
-- **Contents and thumbnails.** In a column on the left, one key away.
+- **Contents, thumbnails and notes.** In a column on the left, one key away and as wide as you pull it.
+- **The last files at hand.** With nothing open, the window shows the first pages of the last nine; they are drawn on the spot, and nothing of them is kept on the disk.
 - **Links and the way back.** Follow a link to a note, to a page or to the web, which tells its address first; <kbd>Alt</kbd>+<kbd>←</kbd> takes you back where you were.
 - **Find, select, copy.** All the matches are marked as the text is read.
 - **Rotation.** Turn a scan the right way up, and save a copy that stays so.

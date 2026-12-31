@@ -9,7 +9,7 @@ mod reading;
 mod side;
 mod toolbar;
 
-use crate::document::{Document, Drawn, Look, Sizes, WIDEST, near};
+use crate::document::{Cover, Document, Drawn, Look, Sizes, WIDEST, near};
 use crate::draft::Stamp;
 use crate::i18n::{Words, words};
 use crate::look::{self, Caption, Pal, caption_button, pal, press, text, u};
@@ -23,11 +23,12 @@ use gpui_kit::component::{TitleBar, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Context, Decorations, Entity, FocusHandle, KeyBinding, ListAlignment, ListOffset, ListState,
-    PathPromptOptions, Pixels, RenderImage, Role, ScrollEvent, SharedString, Subscription, Window, div, img, list, px,
+    MouseButton, MouseMoveEvent, PathPromptOptions, Pixels, RenderImage, Role, ScrollEvent, SharedString, Subscription,
+    Window, div, img, list, px,
 };
 use notes::Tool;
 use pdfcraft_render::OpenError;
-pub use side::Tab;
+pub use side::{COLUMN, Tab};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -192,6 +193,9 @@ pub struct Velina {
     /// The column on the left, if it is open.
     side: Option<Tab>,
     column: side::Side,
+    /// How wide it is, and where it was taken by its edge if it is being pulled.
+    side_width: f32,
+    pulling: Option<(Pixels, f32)>,
     /// Whether the window is too narrow for both, and the column lies over the pages.
     floating: bool,
     /// How far down each row begins, and at the end the height of them all.
@@ -202,6 +206,8 @@ pub struct Velina {
     past: Vec<(usize, f32)>,
     ahead: Vec<(usize, f32)>,
     recents: Vec<PathBuf>,
+    /// The first pages of those, for the window with nothing in it.
+    covers: HashMap<PathBuf, Cover>,
     /// The light the pages were last drawn in.
     toned: Tone,
     /// How turned the file at `path` is already, once a turned copy is saved there.
@@ -317,12 +323,15 @@ impl Velina {
             spread: Spread::One,
             side: None,
             column: side::Side::default(),
+            side_width: cx.global::<Settings>().column,
+            pulling: None,
             floating: false,
             tops: Vec::new(),
             held: None,
             past: Vec::new(),
             ahead: Vec::new(),
             recents: memory::recent(),
+            covers: HashMap::new(),
             toned: cx.global::<Settings>().tone,
             baked: Turn::default(),
             copied: false,
@@ -354,6 +363,8 @@ impl Velina {
         };
         if let Some(path) = path {
             this.load(path, window, cx);
+        } else {
+            this.draw_covers(window, cx);
         }
         this
     }
@@ -378,6 +389,11 @@ impl Velina {
         self.past.clear();
         self.ahead.clear();
         self.held = None;
+        for (_, cover) in self.covers.drain() {
+            if let Cover::Drawn(picture) = cover {
+                cx.drop_image(picture, Some(window));
+            }
+        }
         self.recents = memory::recent();
         self.recents.retain(|file| *file != path);
         self.start(path, None, window, cx);
@@ -710,7 +726,7 @@ impl Velina {
         let room_w = if known.width > px(0.0) {
             known.width
         } else {
-            window.viewport_size().width - px(look::SHADOW + self.side.map_or(0.0, |_| side::WIDTH))
+            window.viewport_size().width - px(look::SHADOW + self.side.map_or(0.0, |_| self.side_width))
         };
         let room_h = if known.height > px(0.0) {
             known.height
@@ -843,6 +859,7 @@ impl Velina {
 
     /// Ctrl and the wheel zoom; the wheel sideways, or with Shift, moves a wide page.
     fn wheeled(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
+        self.close_pages_menu(cx);
         let delta = event.delta.pixel_delta(px(20.0));
         if event.modifiers.control || self.presenting.is_some() {
             // One notch of the wheel is one step of zoom, or one page.
@@ -1138,7 +1155,7 @@ impl Render for Velina {
         }
         // Both fit side by side only where the pages keep more room than the column takes.
         let seen = window.viewport_size().width - px(look::SHADOW);
-        self.floating = seen < window.rem_size() * (3.2 * side::WIDTH / 16.0);
+        self.floating = seen < window.rem_size() * ((self.side_width + 2.2 * COLUMN.0) / 16.0);
         let presenting = self.presenting.is_some();
         self.lay_out(window);
         self.follow(cx);
@@ -1181,6 +1198,7 @@ impl Render for Velina {
         });
         let mut column = self.side(p, cx);
         let notice = self.notice(p);
+        let pages_menu = self.pages_menu(p, cx);
         let (choices, question, naming) = (self.choices(), self.question(p, cx), self.name_card(p, cx));
         let height = look::line_height(cx);
         let root = div()
@@ -1194,6 +1212,11 @@ impl Render for Velina {
             .bg(if presenting { gpui_kit::black() } else { p.bg })
             .text_color(p.text)
             .line_height(height)
+            .on_mouse_move(cx.listener(|app, event: &MouseMoveEvent, window, cx| app.pull_side(event, window, cx)))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|app, _, window, cx| app.release_side(window, cx)),
+            )
             .on_action(cx.listener(|app, _: &Open, window, cx| app.choose(window, cx)))
             .on_action(|_: &Quit, _, cx| crate::quit(cx))
             .on_action(cx.listener(|app, _: &Save, window, cx| app.save(window, cx)))
@@ -1334,6 +1357,7 @@ impl Render for Velina {
                     .children(notice),
             )
             .children(choices)
+            .children(pages_menu)
             .children(question)
             .children(naming)
             .child(look::drop_cover(w.drop, p));

@@ -11,7 +11,7 @@ use gpui_kit::RenderImage;
 use image::{Frame, RgbaImage};
 use pdfcraft_forms::FieldValue;
 use pdfcraft_render::{OpenError, PageRenderer, PageText, RenderConfig, RenderRequest, RequestKind, inspect};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
@@ -76,6 +76,56 @@ pub struct Drawn {
     pub failed: bool,
     /// The size of the page before turning it, where only drawing it tells.
     pub size: Option<Size>,
+}
+
+/// The first page of a file, for the window with nothing in it.
+pub enum Cover {
+    Drawn(Arc<RenderImage>),
+    /// It wants its password.
+    Locked,
+    None,
+}
+
+/// So big a file is not read only to show its first page.
+const HEAVIEST: u64 = 300_000_000;
+
+/// Draws the first page so many pixels wide. Nothing of it is kept on the disk. Slow: not for the thread of the window.
+pub fn cover(path: &Path, width: u32) -> Cover {
+    let picture = match Comic::open(path) {
+        Ok(Some(comic)) => {
+            let comic = Arc::new(comic);
+            let mut shelf = Shelf::new(comic.clone());
+            let start = Instant::now();
+            while !shelf.ready(0) && start.elapsed() < Duration::from_secs(5) {
+                std::thread::sleep(PAUSE);
+            }
+            let first = if shelf.ready(0) { shelf.draw(0, width) } else { None };
+            comic.close();
+            first.map(|(picture, _)| picture)
+        }
+        Ok(None) => {
+            if std::fs::metadata(path).is_ok_and(|about| about.len() > HEAVIEST) {
+                return Cover::None;
+            }
+            let Ok(bytes) = std::fs::read(path).map(Arc::new) else {
+                return Cover::None;
+            };
+            let info = match inspect(bytes.clone(), None) {
+                Ok(info) => info,
+                Err(OpenError::NeedsPassword | OpenError::WrongPassword) => return Cover::Locked,
+                Err(_) => return Cover::None,
+            };
+            let mut renderer = PageRenderer::new(bytes, RenderConfig::default().on_screen());
+            info.pages
+                .first()
+                .and_then(|page| draw(&mut renderer, 0, width as f32 / page.width.max(1.0), true))
+        }
+        Err(_) => None,
+    };
+    match picture {
+        Some(picture) => Cover::Drawn(Arc::new(RenderImage::new(vec![Frame::new(picture)]))),
+        None => Cover::None,
+    }
 }
 
 /// Where the pages come from.
@@ -251,6 +301,11 @@ impl Document {
                     }
                 }
                 queue.extend(inbox.try_iter());
+                // Of a page asked for in many sizes, as while an edge is being dragged, only the last is wanted.
+                let mut seen = HashSet::new();
+                queue.reverse();
+                queue.retain(|ask| seen.insert(ask.page));
+                queue.reverse();
                 // The nearest to the reader first.
                 let here = reader.load(Ordering::Relaxed);
                 queue.sort_by_key(|a| std::cmp::Reverse(a.page.abs_diff(here)));
@@ -717,6 +772,19 @@ mod tests {
         assert!(doc.outline[0].parent);
         // Half way down the page.
         assert!(doc.outline[1].to.is_some_and(|(_, down)| (0.4..0.6).contains(&down)));
+    }
+
+    #[test]
+    fn the_first_page_is_shown_of_what_can_be_opened() {
+        let home = tempfile::tempdir().expect("a folder");
+        let wide = |path: &Path| match cover(path, 200) {
+            Cover::Drawn(picture) => Some(picture.size(0).width.0),
+            _ => None,
+        };
+        assert!(wide(&file("sample.pdf")).is_some_and(|w| (w - 200).abs() <= 1));
+        assert!(wide(&crate::comic::tests::cbz(home.path())).is_some());
+        assert!(matches!(cover(&file("locked.pdf"), 200), Cover::Locked));
+        assert!(matches!(cover(Path::new("/nowhere.pdf"), 200), Cover::None));
     }
 
     #[test]

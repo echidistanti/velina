@@ -647,6 +647,11 @@ impl Velina {
         }
     }
 
+    /// The number of what is written now.
+    pub(super) fn edits(&self) -> u32 {
+        self.filling.edits
+    }
+
     pub(super) fn may_undo(&self) -> bool {
         !self.filling.before.is_empty()
     }

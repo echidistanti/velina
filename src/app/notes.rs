@@ -3,7 +3,7 @@
 use super::*;
 use crate::draft::{Draft, beside};
 use crate::look::{control, icon};
-use crate::notes::{self, COLOURS, Kind, LETTERS, New, Note, Picture, Point, ROOM, RUBBER, Rect, STICKY, THICK};
+use crate::notes::{self, COLOURS, Face, Kind, New, Note, Picture, Point, ROOM, RUBBER, Rect, SIZES, STICKY, THICK};
 use gpui_kit::component::input::{Textarea, TextareaState};
 use gpui_kit::component::{Sizable as _, Size};
 use gpui_kit::{
@@ -124,6 +124,8 @@ struct Writing {
     about: About,
     state: Entity<TextareaState>,
     was: String,
+    /// The number of the change that marked some text only to comment it: with no comment, the mark goes too.
+    fresh: Option<u32>,
 }
 
 /// Something just made, shown over the page until the page is drawn with it.
@@ -138,7 +140,16 @@ struct Wet {
 enum Fresh {
     Parts(Vec<Rect>),
     Lines(Vec<Vec<Point>>),
-    Words(Point, SharedString),
+    Words(Point, SharedString, Face, f32),
+}
+
+/// The menu of the right button, on a page.
+struct PagesMenu {
+    at: gpui_kit::Point<Pixels>,
+    page: usize,
+    point: Point,
+    /// The note it was asked on, if no text was selected.
+    note: Option<(usize, usize)>,
 }
 
 /// A drawing not yet finished.
@@ -148,8 +159,9 @@ struct Sketch {
     lines: Vec<Vec<Point>>,
 }
 
-/// A picture being moved, or sized by a corner.
+/// A note being moved, or a picture sized by a corner.
 struct Grip {
+    on: (usize, usize),
     from: Point,
     was: Rect,
     now: Rect,
@@ -157,7 +169,7 @@ struct Grip {
     fixed: Option<Point>,
 }
 
-/// Where a picture goes when the mouse that took it comes to a point, on a page this big.
+/// Where a note goes when the mouse that took it comes to a point, on a page this big.
 fn moved(was: Rect, from: Point, to: Point, fixed: Option<Point>, (w, h): (f32, f32)) -> Rect {
     let [x0, y0, x1, y1] = was;
     let Some([ax, ay]) = fixed else {
@@ -180,6 +192,36 @@ fn moved(was: Rect, from: Point, to: Point, fixed: Option<Point>, (w, h): (f32, 
     [x0, y0, x1, y1]
 }
 
+/// The letters of the system nearest to those of a face, to show on the page what is being written.
+fn family(face: Face, cx: &App) -> Option<SharedString> {
+    static FOUND: std::sync::OnceLock<[Option<&'static str>; 2]> = std::sync::OnceLock::new();
+    let found = FOUND.get_or_init(|| {
+        let all = cx.text_system().all_font_names();
+        let first = |names: [&'static str; 5]| names.into_iter().find(|name| all.iter().any(|one| one == name));
+        [
+            first([
+                "Liberation Serif",
+                "Times New Roman",
+                "Tinos",
+                "Noto Serif",
+                "DejaVu Serif",
+            ]),
+            first([
+                "Liberation Mono",
+                "Courier New",
+                "Cousine",
+                "Noto Sans Mono",
+                "DejaVu Sans Mono",
+            ]),
+        ]
+    });
+    match face {
+        Face::Sans => None,
+        Face::Serif => found[0].map(Into::into),
+        Face::Mono => found[1].map(Into::into),
+    }
+}
+
 #[derive(Default)]
 pub struct Noting {
     /// The bar with the tools shows.
@@ -197,8 +239,9 @@ pub struct Noting {
     /// Counts the lines drawn, to know if one more came in the meantime.
     lines: u64,
     writing: Option<Writing>,
-    /// The colours are offered beside the text selected.
-    offering: bool,
+    menu: Option<PagesMenu>,
+    /// The mark the colours of the menu are for.
+    style: Option<Kind>,
     wet: Vec<Wet>,
     /// What each mark is on, once found.
     phrases: HashMap<(usize, usize), SharedString>,
@@ -209,6 +252,8 @@ pub struct Noting {
     /// The picture on a page that shows its corners.
     picked: Option<(usize, usize)>,
     grip: Option<Grip>,
+    /// Where the picture being chosen goes, if that was said first.
+    waiting: Option<(usize, Point)>,
 }
 
 impl Noting {
@@ -293,24 +338,26 @@ impl Velina {
         if !self.may_note(cx) {
             return;
         }
-        if let Some(kind) = tool.mark().filter(|_| self.selecting()) {
-            self.mark(kind, self.noting.colour(tool), window, cx);
-            return;
+        if self.selecting() {
+            if let Some(kind) = tool.mark() {
+                self.mark(kind, self.noting.colour(tool), window, cx);
+                return;
+            }
+            if tool == Tool::Comment {
+                self.comment_chosen(window, cx);
+                return;
+            }
         }
         if !self.leave_field(window, cx) {
             return;
         }
         self.unselect();
-        self.noting.offering = false;
         self.noting.picked = None;
         self.noting.open = true;
         self.noting.tool = (self.noting.tool != Some(tool)).then_some(tool);
+        self.noting.waiting = None;
         if self.noting.tool == Some(Tool::Picture) && self.noting.picture.is_none() {
-            // The one of the last time, if it is still there.
-            match cx.global::<Settings>().picture.clone().filter(|path| path.is_file()) {
-                Some(path) => self.load_picture(path, window, cx),
-                None => self.choose_picture(window, cx),
-            }
+            self.last_picture(window, cx);
         }
         cx.notify();
     }
@@ -319,8 +366,15 @@ impl Velina {
         self.settle_notes(window, cx);
         self.noting.tool = None;
         self.noting.path = None;
-        self.noting.offering = false;
         cx.notify();
+    }
+
+    /// The one of the last time, if it is still there.
+    fn last_picture(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match cx.global::<Settings>().picture.clone().filter(|path| path.is_file()) {
+            Some(path) => self.load_picture(path, window, cx),
+            None => self.choose_picture(window, cx),
+        }
     }
 
     fn choose_picture(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -339,6 +393,7 @@ impl Velina {
             let _ = this.update_in(cx, |app, window, cx| match path {
                 Some(path) => app.load_picture(path, window, cx),
                 // Thought better of it.
+                None if app.noting.waiting.take().is_some() => {}
                 None if app.noting.picture.is_none() && app.noting.tool == Some(Tool::Picture) => {
                     app.drop_tool(window, cx)
                 }
@@ -359,6 +414,9 @@ impl Velina {
                     app.noting.picture = Some(Arc::new(picture));
                     if cx.global::<Settings>().picture.as_ref() != Some(&path) {
                         menu::set(|settings| settings.picture = Some(path), cx);
+                    }
+                    if let Some((page, at)) = app.noting.waiting.take() {
+                        app.put_picture(page, at, window, cx);
                     }
                     cx.notify();
                 }
@@ -405,12 +463,23 @@ impl Velina {
         }
     }
 
-    /// Whether a note is a picture that can be moved.
-    fn movable(&self, note: &Note) -> bool {
+    /// Whether a note is a picture that can be sized.
+    fn sizable(&self, note: &Note) -> bool {
         note.kind == Kind::Picture && !note.locked && self.notable()
     }
 
-    /// Takes hold of a picture there, or of a corner of the one picked.
+    /// Whether a note can be dragged from there. A mark is part of the text, and stays with it.
+    fn movable(&self, note: &Note, at: Point) -> bool {
+        let free = match note.kind {
+            Kind::Picture | Kind::Comment | Kind::Words => true,
+            // Around some text, that is still to be selected.
+            Kind::Drawing => !self.reading.on_letter(note.page, at),
+            _ => false,
+        };
+        free && !note.locked && self.notable()
+    }
+
+    /// Takes hold of a note there, or of a corner of the picture picked.
     fn take_hold(&mut self, page: usize, at: Point) -> bool {
         let State::Open(doc) = &self.state else {
             return false;
@@ -433,6 +502,7 @@ impl Velina {
             let near = |[x, y]: Point| (at[0] - x).abs() <= reach && (at[1] - y).abs() <= reach;
             if let Some((_, fixed)) = corners.into_iter().find(|(corner, _)| near(*corner)) {
                 self.noting.grip = Some(Grip {
+                    on: (note.page, note.index),
                     from: at,
                     was: note.rect,
                     now: note.rect,
@@ -441,12 +511,13 @@ impl Velina {
                 return true;
             }
         }
-        let Some(note) = notes::under(doc.notes(), page, at).filter(|note| self.movable(note)) else {
+        let Some(note) = notes::under(doc.notes(), page, at).filter(|note| self.movable(note, at)) else {
             return false;
         };
-        let (picked, rect) = ((note.page, note.index), note.rect);
-        self.noting.picked = Some(picked);
+        let (on, rect) = ((note.page, note.index), note.rect);
+        self.noting.picked = self.sizable(note).then_some(on);
         self.noting.grip = Some(Grip {
+            on,
             from: at,
             was: rect,
             now: rect,
@@ -494,23 +565,27 @@ impl Velina {
         });
     }
 
-    /// Marks the text selected.
-    fn mark(&mut self, kind: Kind, colour: usize, window: &mut Window, cx: &mut Context<Self>) {
+    /// Marks the text selected, and says which is the first mark: there is one for each page.
+    fn mark(
+        &mut self,
+        kind: Kind,
+        colour: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<(usize, usize)> {
         let chosen = self.chosen();
-        self.noting.offering = false;
-        if chosen.is_empty() {
-            return;
-        }
+        let (first, _) = *chosen.first()?;
         self.unselect();
         let author = cx.global::<Settings>().author.clone();
         let pages = chosen.iter().map(|(page, _)| *page).collect();
         let done = self.mend(
             pages,
             |draft| {
+                let mut marks = Vec::new();
                 for (page, lines) in &chosen {
-                    draft.note(*page, New::Mark(kind, lines.clone()), colour, "", &author)?;
+                    marks.push(draft.note(*page, New::Mark(kind, lines.clone()), colour, "", &author)?);
                 }
-                Ok(Some(()))
+                Ok(marks.first().copied())
             },
             window,
             cx,
@@ -525,6 +600,20 @@ impl Velina {
                 };
                 self.dry(page, kind, colour, Fresh::Parts(lines.into_iter().map(part).collect()));
             }
+        }
+        done.map(|index| (first, index))
+    }
+
+    /// Marks the text selected, and opens the comment on it.
+    fn comment_chosen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let colour = self.noting.colour(Tool::Highlight);
+        let Some((page, index)) = self.mark(Kind::Highlight, colour, window, cx) else {
+            return;
+        };
+        self.open_note(page, index, window, cx);
+        let edits = self.edits();
+        if let Some(writing) = &mut self.noting.writing {
+            writing.fresh = Some(edits);
         }
     }
 
@@ -554,7 +643,13 @@ impl Velina {
     }
 
     fn settle_writing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(Writing { about, state, was }) = self.noting.writing.take() else {
+        let Some(Writing {
+            about,
+            state,
+            was,
+            fresh,
+        }) = self.noting.writing.take()
+        else {
             return;
         };
         if Focusable::focus_handle(state.read(cx), cx).is_focused(window) {
@@ -563,6 +658,11 @@ impl Velina {
         cx.notify();
         let words = state.read(cx).value().trim_end().to_owned();
         let author = cx.global::<Settings>().author.clone();
+        if words.trim().is_empty() && fresh == Some(self.edits()) {
+            // Nothing was said of it: as if it had never been marked.
+            self.undo(true, window, cx);
+            return;
+        }
         match about {
             About::Note(page, index) => {
                 if words != was.trim_end() {
@@ -579,10 +679,16 @@ impl Velina {
             }
             About::Words(page, at) => {
                 let (colour, wide) = (self.noting.colour(Tool::Words), self.room_for_words(page, at));
-                let new = New::Words(at, wide);
+                let (face, size) = self.letters(cx);
+                let new = New::Words(at, wide, face, size);
                 let make = |draft: &mut Draft| draft.note(page, new, colour, &words, &author).map(Some);
                 if self.mend(vec![page], make, window, cx).is_some() {
-                    self.dry(page, Kind::Words, colour, Fresh::Words(at, words.clone().into()));
+                    self.dry(
+                        page,
+                        Kind::Words,
+                        colour,
+                        Fresh::Words(at, words.clone().into(), face, size),
+                    );
                 }
             }
         }
@@ -596,9 +702,36 @@ impl Velina {
         }
     }
 
+    /// The letters to write with on a page.
+    fn letters(&self, cx: &App) -> (Face, f32) {
+        let settings = cx.global::<Settings>();
+        (settings.face, settings.letters as f32)
+    }
+
+    /// Changes the letters of the note open, if it is written on the page, and of the next ones.
+    fn set_letters(&mut self, face: Face, size: f32, window: &mut Window, cx: &mut Context<Self>) {
+        let on = match self.noting.writing.as_ref().map(|writing| writing.about) {
+            Some(About::Note(page, index)) => self.note_at(page, index).map(|note| (page, index, note.rect)),
+            _ => None,
+        };
+        if let Some((page, index, rect)) = on {
+            let wide = self.room_for_words(page, [rect[0], rect[1]]);
+            let letter = |draft: &mut Draft| draft.letter(page, index, face, size, wide).map(Some);
+            self.mend(vec![page], letter, window, cx);
+        }
+        menu::set(
+            |settings| {
+                settings.face = face;
+                settings.letters = size.round() as u32;
+            },
+            cx,
+        );
+        cx.notify();
+    }
+
     /// How wide words that begin there can be.
     fn room_for_words(&self, page: usize, [x, _]: Point) -> f32 {
-        (self.sheet_size(page).0 - x - 8.0).clamp(4.0 * LETTERS, WIDEST_WORDS)
+        (self.sheet_size(page).0 - x - 8.0).clamp(48.0, WIDEST_WORDS)
     }
 
     /// The size of a page before it is turned.
@@ -632,7 +765,12 @@ impl Velina {
                 .default_value(text)
         });
         state.update(cx, |state, cx| state.focus(window, cx));
-        self.noting.writing = Some(Writing { about, state, was });
+        self.noting.writing = Some(Writing {
+            about,
+            state,
+            was,
+            fresh: None,
+        });
         cx.notify();
     }
 
@@ -643,7 +781,7 @@ impl Velina {
         let Some(note) = self.note_at(page, index) else {
             return;
         };
-        if self.movable(note) {
+        if self.sizable(note) {
             self.noting.picked = Some((page, index));
             cx.notify();
             return;
@@ -654,7 +792,9 @@ impl Velina {
 
     /// Escape: whether there was something to leave.
     pub(super) fn dismiss_note(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.noting.naming.take().is_some() {
+        if self.noting.menu.take().is_some() {
+            // The rest stays as it is.
+        } else if self.noting.naming.take().is_some() {
             self.focus.focus(window, cx);
         } else if self.noting.writing.is_some() {
             self.settle_writing(window, cx);
@@ -663,8 +803,6 @@ impl Velina {
         } else if self.noting.picked.take().is_some() {
             self.noting.grip = None;
         } else {
-            // With the colours goes the selection too, as it did without them.
-            self.noting.offering = false;
             return false;
         }
         cx.notify();
@@ -680,7 +818,6 @@ impl Velina {
     ) -> bool {
         let busy = self.noting.writing.is_some();
         self.settle_writing(window, cx);
-        self.noting.offering = false;
         self.noting.pressed = None;
         self.noting.down = true;
         let on = self.point_at(at).filter(|&(page, [x, y])| {
@@ -689,6 +826,7 @@ impl Velina {
         });
         if self.noting.tool.is_none()
             && let Some((page, at)) = on
+            && !self.on_link(page, at)
             && self.take_hold(page, at)
         {
             self.leave_field(window, cx);
@@ -735,18 +873,8 @@ impl Velina {
         }
         match tool {
             // The first press is to be done with the one before.
-            Tool::Comment if !busy => self.write_about(
-                About::Comment(page, at),
-                String::new(),
-                self.words.note_hint,
-                window,
-                cx,
-            ),
-            Tool::Words if !busy => {
-                // The point is where the letters stand, and not the top of their box.
-                let at = [at[0] - ROOM, (at[1] - LETTERS * 0.7).max(0.0)];
-                self.write_about(About::Words(page, at), String::new(), self.words.words_hint, window, cx)
-            }
+            Tool::Comment if !busy => self.comment_there(page, at, window, cx),
+            Tool::Words if !busy => self.write_there(page, at, window, cx),
             Tool::Picture => self.put_picture(page, at, window, cx),
             Tool::Draw | Tool::Erase => {
                 let colour = self.noting.colour(tool);
@@ -762,6 +890,18 @@ impl Velina {
         true
     }
 
+    fn comment_there(&mut self, page: usize, at: Point, window: &mut Window, cx: &mut Context<Self>) {
+        let about = About::Comment(page, at);
+        self.write_about(about, String::new(), self.words.note_hint, window, cx);
+    }
+
+    fn write_there(&mut self, page: usize, [x, y]: Point, window: &mut Window, cx: &mut Context<Self>) {
+        // The point is where the letters stand, and not the top of their box.
+        let (_, size) = self.letters(cx);
+        let about = About::Words(page, [x - ROOM, (y - size * 0.7).max(0.0)]);
+        self.write_about(about, String::new(), self.words.words_hint, window, cx);
+    }
+
     fn on_link(&self, page: usize, [x, y]: Point) -> bool {
         let State::Open(doc) = &self.state else {
             return false;
@@ -775,8 +915,8 @@ impl Velina {
     /// The mouse moved with the button down: whether that was for a tool.
     pub(super) fn drag_note(&mut self, to: gpui_kit::Point<Pixels>, cx: &mut Context<Self>) -> bool {
         if self.noting.grip.is_some() {
-            if let (Some((page, at)), Some((on, _))) = (self.point_at(to), self.noting.picked)
-                && page == on
+            if let Some((page, at)) = self.point_at(to)
+                && self.noting.grip.as_ref().is_some_and(|grip| grip.on.0 == page)
             {
                 let size = self.sheet_size(page);
                 if let Some(grip) = &mut self.noting.grip {
@@ -813,9 +953,19 @@ impl Velina {
             return;
         }
         if let Some(grip) = self.noting.grip.take() {
-            if let Some((page, index)) = self.noting.picked.filter(|_| grip.now != grip.was) {
-                let place = |draft: &mut Draft| draft.reshape(page, index, grip.now).map(Some);
+            let ((page, index), was, now) = (grip.on, grip.was, grip.now);
+            let by = [now[0] - was[0], now[1] - was[1]];
+            if self.noting.picked == Some(grip.on) {
+                if now != was {
+                    let place = |draft: &mut Draft| draft.reshape(page, index, now).map(Some);
+                    self.mend(vec![page], place, window, cx);
+                }
+            } else if by[0].hypot(by[1]) > 2.0 {
+                let place = |draft: &mut Draft| draft.shift(page, index, by).map(Some);
                 self.mend(vec![page], place, window, cx);
+            } else {
+                // The hand did not move: it was only pressed.
+                self.open_note(page, index, window, cx);
             }
             cx.notify();
             return;
@@ -835,10 +985,7 @@ impl Velina {
                     self.mark(kind, self.noting.colour(tool), window, cx);
                 }
             }
-            None if self.selecting() => {
-                self.noting.offering = self.notable() && !self.chosen().is_empty();
-                cx.notify();
-            }
+            None if self.selecting() => {}
             None => {
                 if let Some((page, index)) = pressed {
                     self.open_note(page, index, window, cx);
@@ -966,6 +1113,7 @@ impl Velina {
             Some(_) => w.pen_down,
             None => w.pen_hint,
         };
+        let letters = (held == Some(Tool::Words)).then(|| self.letters_row("pens", self.letters(cx), p, cx));
         let app = cx.entity().downgrade();
         let another = (held == Some(Tool::Picture)).then(|| {
             let el = control("picture-other", Role::Button, w.picture_other, true, p)
@@ -997,6 +1145,7 @@ impl Velina {
                 .border_color(p.line)
                 .children(tools)
                 .when_some(colours, |row, colours| row.child(line()).child(colours))
+                .when_some(letters, |row, letters| row.child(line()).child(letters))
                 .when_some(another, |row, another| row.child(line()).child(another))
                 .child(div().flex_1().min_w(u(8.0)))
                 .when(wide >= px(620.0), |row| {
@@ -1065,11 +1214,12 @@ impl Velina {
                     el.into_any_element()
                 })),
                 Fresh::Lines(all) => lines.extend(all.iter().map(|line| (line.clone(), THICK, color))),
-                Fresh::Words([x, y], words) => {
+                Fresh::Words([x, y], words, face, size) => {
                     let [x, y] = doc.seen_point(page, [x + ROOM, y + ROOM]);
                     let el = div().absolute().left(px(x * scale)).top(px(y * scale));
                     let words = div()
-                        .text_size(px(LETTERS * scale))
+                        .text_size(px(size * scale))
+                        .when_some(family(*face, cx), |s, family| s.font_family(family))
                         .text_color(color)
                         .child(words.clone());
                     out.push(el.child(words).into_any_element());
@@ -1116,9 +1266,17 @@ impl Velina {
             out.push(paint.absolute().top_0().left_0().size_full().into_any_element());
         }
 
+        if let Some(grip) = n
+            .grip
+            .as_ref()
+            .filter(|grip| grip.on.0 == page && n.picked != Some(grip.on))
+        {
+            let ring = look::on_page(self.toned);
+            let ghost = over(grip.now).rounded(px(3.0)).border_2().border_color(ring);
+            out.push(ghost.bg(ring.opacity(0.12)).into_any_element());
+        }
         out.extend(self.picked_on(page, scale, p, cx));
         out.extend(self.writing_on(page, scale, p, cx));
-        out.extend(self.offer_on(page, scale, p, cx));
         out
     }
 
@@ -1237,6 +1395,7 @@ impl Velina {
             }
             About::Words(on, at) if on == page => {
                 let [x, y] = doc.seen_point(page, at);
+                let (face, size) = self.letters(cx);
                 let paper: gpui_kit::Hsla = gpui_kit::rgb(self.toned.paper(false)).into();
                 let ink = gpui_kit::rgb(Kind::Words.colour(self.noting.colour(Tool::Words)));
                 let field = Textarea::new(state)
@@ -1247,7 +1406,8 @@ impl Velina {
                     .text_color(ink)
                     .px(px(0.0))
                     .py(px(0.0))
-                    .text_size(px((LETTERS * scale).max(6.0)));
+                    .text_size(px((size * scale).max(6.0)))
+                    .when_some(family(face, cx), |s, family| s.font_family(family));
                 let field = div()
                     .w(px(self.room_for_words(page, at) * scale + 2.0 * INSET))
                     .key_context("Note")
@@ -1325,19 +1485,16 @@ impl Velina {
             };
             self.dots("note-colour", kind, on, p, cx, |app, ix, window, cx| {
                 match app.noting.writing.as_ref().map(|writing| writing.about) {
-                    Some(About::Note(page, index)) => {
-                        let Some(kind) = app.note_at(page, index).map(|note| note.kind) else {
-                            return;
-                        };
-                        let colour = kind.colour(ix);
-                        let paint = |draft: &mut Draft| draft.recolour(page, index, colour).map(Some);
-                        app.mend(vec![page], paint, window, cx);
-                    }
+                    Some(About::Note(page, index)) => app.paint(page, index, ix, window, cx),
                     _ => app.noting.colours[Tool::Comment as usize] = Some(ix),
                 }
                 cx.notify();
             })
         });
+        let letters = note
+            .filter(|_| open)
+            .and_then(|note| note.letters)
+            .map(|letters| self.letters_row("note", letters, p, cx));
         v_flex()
             .id("note")
             .role(Role::Dialog)
@@ -1369,51 +1526,262 @@ impl Velina {
             )
             .child(field)
             .children(replies)
+            .children(letters)
             .children(colours)
             .into_any_element()
     }
 
-    /// The colours, beside the end of the text just selected.
-    fn offer_on(&self, page: usize, scale: f32, p: Pal, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !self.noting.offering || self.presenting.is_some() {
-            return None;
-        }
-        let State::Open(doc) = &self.state else {
-            return None;
-        };
-        let (_, lines) = self.chosen().pop().filter(|(last, _)| *last == page)?;
-        let [_, _, _, end] = *lines.last()?;
-        let [x, y] = doc.seen_point(page, end);
+    /// The letters to write with on a page: three kinds, and their size.
+    fn letters_row(&self, id: &'static str, (face, size): (Face, f32), p: Pal, cx: &mut Context<Self>) -> AnyElement {
         let w = self.words;
-        let colours = self.dots("offer", Kind::Highlight, None, p, cx, |app, ix, window, cx| {
-            app.noting.colours[Tool::Highlight as usize] = Some(ix);
-            app.mark(Kind::Highlight, ix, window, cx);
-        });
-        let mark = |tool: Tool, id: &'static str, cx: &mut Context<Self>| {
-            self.tool(id, tool.icon(), tool.name(&w), None, p, cx, move |app, window, cx| {
-                app.take_tool(tool, window, cx)
+        let button = |ix: usize, name: &'static str, on: bool| {
+            control((id, ix), Role::Button, name, true, p)
+                .size(u(26.0))
+                .flex()
+                .flex_shrink_0()
+                .items_center()
+                .justify_center()
+                .rounded(u(6.0))
+                .aria_selected(on)
+                .when(on, |s| s.bg(p.dim).border_1().border_color(p.accent))
+                .hover(move |s| s.bg(p.hover))
+                .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+        };
+        let names = [w.face_sans, w.face_serif, w.face_mono];
+        let mut out = Vec::new();
+        for (ix, (each, name)) in Face::ALL.into_iter().zip(names).enumerate() {
+            let app = cx.entity().downgrade();
+            let sample = text("Aa", 14.0, p.text).when_some(family(each, cx), |s, family| s.font_family(family));
+            let el = button(ix, name, each == face).child(sample);
+            out.push(press(el, true, Some(name.into()), move |_, window, cx| {
+                // Nothing to do if the window is already gone.
+                let _ = app.update(cx, |app, cx| app.set_letters(each, size, window, cx));
+            }));
+        }
+        // Another program may have written in a size that is not among these.
+        let smaller = SIZES.into_iter().rev().map(|s| s as f32).find(|s| *s < size - 0.4);
+        let bigger = SIZES.into_iter().map(|s| s as f32).find(|s| *s > size + 0.4);
+        let mut step = |ix: usize, sign: &'static str, name: &'static str, to: Option<f32>| {
+            let app = cx.entity().downgrade();
+            let el = button(ix, name, false).child(icon(sign, 15.0, p.text));
+            press(el, to.is_some(), Some(name.into()), move |_, window, cx| {
+                if let Some(to) = to {
+                    let _ = app.update(cx, |app, cx| app.set_letters(face, to, window, cx));
+                }
             })
         };
-        let card = h_flex()
-            .id("offer")
-            .role(Role::Toolbar)
+        let (less, more) = (
+            step(3, "zoom-out", w.smaller, smaller),
+            step(4, "zoom-in", w.bigger, bigger),
+        );
+        h_flex()
+            .flex_shrink_0()
+            .gap(u(2.0))
+            .children(out)
+            .child(div().w(u(8.0)))
+            .child(less)
+            .child(text(format!("{size:.0}"), 13.0, p.text).w(u(24.0)).text_center())
+            .child(more)
+            .into_any_element()
+    }
+
+    /// The right button on a page.
+    pub(super) fn open_pages_menu(&mut self, at: gpui_kit::Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        if !matches!(&self.state, State::Open(doc) if doc.has_text()) || self.presenting.is_some() {
+            return;
+        }
+        // What was being typed is kept, and so is the text selected: the menu is about that.
+        if !self.commit(window, cx) {
+            return;
+        }
+        let Some((page, point)) = self.point_at(at) else {
+            return;
+        };
+        let note = match &self.state {
+            State::Open(doc) if !self.selecting() => notes::under(doc.notes(), page, point),
+            _ => None,
+        };
+        let sizable = note.is_some_and(|note| self.sizable(note));
+        let note = note.map(|note| (note.page, note.index));
+        self.noting.picked = note.filter(|_| sizable);
+        self.noting.menu = Some(PagesMenu { at, page, point, note });
+        cx.notify();
+    }
+
+    pub(super) fn close_pages_menu(&mut self, cx: &mut Context<Self>) {
+        if self.noting.menu.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    /// One line of that menu: what it does, and the key that does the same.
+    fn menu_line(
+        &self,
+        id: &'static str,
+        name: &'static str,
+        key: &'static str,
+        p: Pal,
+        cx: &mut Context<Self>,
+        act: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) -> AnyElement {
+        let app = cx.entity().downgrade();
+        let el = control(id, Role::MenuItem, name, true, p)
+            .w_full()
+            .h(u(30.0))
+            .px(u(10.0))
+            .gap(u(24.0))
+            .flex()
+            .items_center()
+            .justify_between()
+            .rounded(u(6.0))
+            .hover(move |s| s.bg(p.hover))
+            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+            .child(text(name, 13.5, p.text).whitespace_nowrap())
+            .child(text(key, 12.0, p.muted).whitespace_nowrap());
+        press(el, true, None, move |_, window, cx| {
+            let _ = app.update(cx, |app, cx| {
+                app.close_pages_menu(cx);
+                act(app, window, cx);
+            });
+        })
+    }
+
+    /// The menu of the right button: what can be done with the text selected, with a note, or there on the page.
+    pub(super) fn pages_menu(&self, p: Pal, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let menu = self.noting.menu.as_ref()?;
+        let (page, point) = (menu.page, menu.point);
+        let w = self.words;
+        let line = || div().w_full().h(px(1.0)).my(u(4.0)).flex_shrink_0().bg(p.line);
+        let mut rows: Vec<AnyElement> = Vec::new();
+        if self.selecting() {
+            rows.push(self.menu_line("menu-copy", w.menu_copy, "Ctrl+C", p, cx, |app, _, cx| app.copy(cx)));
+            if self.notable() {
+                let style = self.noting.style.unwrap_or(Kind::Highlight);
+                let styles = [Tool::Highlight, Tool::Underline, Tool::Strike].map(|tool| {
+                    let on = Some(tool.mark() == Some(style));
+                    let id = match tool {
+                        Tool::Highlight => "menu-highlight",
+                        Tool::Underline => "menu-underline",
+                        _ => "menu-strike",
+                    };
+                    self.tool(id, tool.icon(), tool.name(&w), on, p, cx, move |app, _, cx| {
+                        app.noting.style = tool.mark();
+                        cx.notify();
+                    })
+                });
+                let colours = self.dots("menu-colour", style, None, p, cx, |app, ix, window, cx| {
+                    app.close_pages_menu(cx);
+                    let style = app.noting.style.unwrap_or(Kind::Highlight);
+                    let tool = Tool::ALL.into_iter().find(|tool| tool.kind() == Some(style));
+                    if let Some(tool) = tool {
+                        app.noting.colours[tool as usize] = Some(ix);
+                    }
+                    app.mark(style, ix, window, cx);
+                });
+                rows.push(line().into_any_element());
+                rows.push(h_flex().px(u(4.0)).gap(u(2.0)).children(styles).into_any_element());
+                rows.push(div().px(u(5.0)).child(colours).into_any_element());
+                rows.push(line().into_any_element());
+                let comment = |app: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                    app.comment_chosen(window, cx);
+                };
+                rows.push(self.menu_line("menu-comment", w.menu_comment, "N", p, cx, comment));
+            }
+        } else if let Some((page, index)) = menu.note {
+            let note = self.note_at(page, index)?;
+            let open = self.notable() && !note.locked;
+            if !self.sizable(note) {
+                rows.push(
+                    self.menu_line("menu-open", w.menu_open, "", p, cx, move |app, window, cx| {
+                        app.open_note(page, index, window, cx)
+                    }),
+                );
+            }
+            if open && !matches!(note.kind, Kind::Other | Kind::Picture) {
+                let on = (0..COLOURS).find(|&ix| Some(note.kind.colour(ix)) == note.colour);
+                let colours = self.dots("menu-paint", note.kind, on, p, cx, |app, ix, window, cx| {
+                    let on = app.noting.menu.take().and_then(|menu| menu.note);
+                    let Some((page, index)) = on else {
+                        return;
+                    };
+                    app.paint(page, index, ix, window, cx);
+                });
+                rows.push(div().px(u(5.0)).child(colours).into_any_element());
+            }
+            if open {
+                rows.push(line().into_any_element());
+                rows.push(
+                    self.menu_line("menu-delete", w.note_delete, "", p, cx, move |app, window, cx| {
+                        app.noting.picked = None;
+                        let delete = |draft: &mut Draft| draft.delete(page, index).map(Some);
+                        app.mend(vec![page], delete, window, cx);
+                    }),
+                );
+            }
+        } else if self.notable() {
+            rows.push(self.menu_line(
+                "menu-comment-here",
+                w.menu_comment_here,
+                "N",
+                p,
+                cx,
+                move |app, window, cx| app.comment_there(page, point, window, cx),
+            ));
+            rows.push(
+                self.menu_line("menu-write", w.menu_write_here, "T", p, cx, move |app, window, cx| {
+                    app.write_there(page, point, window, cx)
+                }),
+            );
+            rows.push(
+                self.menu_line("menu-picture", w.menu_picture, "I", p, cx, move |app, window, cx| {
+                    if app.noting.picture.is_some() {
+                        app.put_picture(page, point, window, cx);
+                    } else {
+                        app.noting.waiting = Some((page, point));
+                        app.last_picture(window, cx);
+                    }
+                }),
+            );
+        } else {
+            let why = match &self.state {
+                State::Open(doc) if doc.draft.is_some() => w.notes_forbidden,
+                _ => w.notes_cannot,
+            };
+            rows.push(text(why, 13.0, p.muted).p(u(8.0)).into_any_element());
+        }
+        let app = cx.entity().downgrade();
+        let card = v_flex()
+            .id("pages-menu")
+            .role(Role::Menu)
             .aria_label(w.pens)
             .occlude()
             .cursor_default()
-            .p(u(4.0))
-            .gap(u(2.0))
+            .min_w(u(200.0))
+            .p(u(5.0))
             .rounded(u(10.0))
             .bg(p.panel)
             .border_1()
             .border_color(p.line)
             .shadow_lg()
-            .child(colours)
-            .child(div().w(px(1.0)).h(u(18.0)).mx(u(4.0)).bg(p.line))
-            .child(mark(Tool::Underline, "offer-underline", cx))
-            .child(mark(Tool::Strike, "offer-strike", cx));
-        let card = anchored().snap_to_window_with_margin(px(8.0)).child(card);
-        let el = div().absolute().left(px(x * scale + 4.0)).top(px(y * scale + 6.0));
-        Some(el.child(deferred(card)).into_any_element())
+            .on_mouse_down_out(move |_, _, cx| {
+                let _ = app.update(cx, |app, cx| app.close_pages_menu(cx));
+            })
+            .children(rows);
+        let card = anchored()
+            .position(menu.at)
+            .snap_to_window_with_margin(px(8.0))
+            .child(card);
+        Some(deferred(card).with_priority(2).into_any_element())
+    }
+
+    /// Gives a note another colour.
+    fn paint(&mut self, page: usize, index: usize, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(kind) = self.note_at(page, index).map(|note| note.kind) else {
+            return;
+        };
+        let paint = |draft: &mut Draft| draft.recolour(page, index, kind.colour(ix)).map(Some);
+        self.mend(vec![page], paint, window, cx);
+        cx.notify();
     }
 
     /// The third tab of the column.

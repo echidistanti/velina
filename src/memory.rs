@@ -1,6 +1,7 @@
 //! Where each file was left: page, height in the page and zoom. Never anything of its content, nor its password.
 
-use crate::app::Tab;
+use crate::app::{COLUMN, Tab};
+use crate::notes::Face;
 use crate::spread::Spread;
 use crate::tone::Tone;
 use crate::turn::Turn;
@@ -22,6 +23,11 @@ pub struct Settings {
     pub author: String,
     /// The picture last put on a page: most often a signature, wanted again.
     pub picture: Option<PathBuf>,
+    /// What is written on a page with, and how big.
+    pub face: Face,
+    pub letters: u32,
+    /// How wide the column on the left is.
+    pub column: f32,
 }
 
 impl Default for Settings {
@@ -31,6 +37,9 @@ impl Default for Settings {
             text: 100,
             author: String::new(),
             picture: None,
+            face: Face::default(),
+            letters: 12,
+            column: COLUMN.0,
         }
     }
 }
@@ -77,6 +86,8 @@ fn settings_in(folder: &Path) -> Settings {
         .unwrap_or_default();
     // Whatever is written there, the window has to be usable.
     found.text = found.text.clamp(80, 300);
+    found.letters = found.letters.clamp(4, 200);
+    found.column = found.column.clamp(COLUMN.1, COLUMN.2);
     found
 }
 
@@ -91,7 +102,7 @@ fn recent_in(folder: &Path) -> Vec<PathBuf> {
     all.into_iter()
         .map(|(_, path)| PathBuf::from(path))
         .filter(|path| path.is_file())
-        .take(8)
+        .take(9)
         .collect()
 }
 

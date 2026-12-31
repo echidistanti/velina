@@ -162,7 +162,9 @@ cp tests/data/sample.pdf "$forms/noted.pdf"
 "$app" "$forms/noted.pdf" >> "$out/log.txt" 2>&1 & pid=$!; sleep 10
 xdotool windowactivate --sync "$(xdotool search --onlyvisible --class velina | head -1)" || true
 xdotool mousemove 137 280 mousedown 1; sleep 0.5; xdotool mousemove 300 280; sleep 0.5; xdotool mousemove 480 280 mouseup 1; sleep 2
-import -window root "$out/41-offered.png"
+xdotool click 3; sleep 1
+import -window root "$out/41-menu.png"
+xdotool key Escape; sleep 1
 xdotool key h; sleep 2; xdotool mousemove 200 280 click 1; sleep 1; xdotool type --delay 60 "mine"; sleep 1
 import -window root "$out/42-note.png"
 xdotool key Escape; sleep 1; xdotool key d; sleep 1
