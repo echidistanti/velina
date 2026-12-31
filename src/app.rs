@@ -1151,6 +1151,13 @@ impl Render for Velina {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = pal(cx);
         let w = self.words;
+        // What the keyboard was on may be gone once this is drawn, such as a button there is no more room for: then no key
+        // would do anything.
+        cx.on_next_frame(window, |app, window, cx| {
+            if window.focused(cx).is_some() && !app.focus.contains_focused(window, cx) {
+                app.focus.focus(window, cx);
+            }
+        });
         // The window manager may have left full screen by itself.
         if window.is_fullscreen() {
             self.entering = false;

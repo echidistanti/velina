@@ -64,6 +64,14 @@ Type where the form wants it, go on with <kbd>Tab</kbd>, undo with <kbd>Ctrl</kb
   <img src="docs/form.png" width="80%" alt="A form being filled in the dark theme, with the choices of a field open">
 </p>
 
+## Printing, with the sheet in front of you
+
+<kbd>Ctrl</kbd>+<kbd>P</kbd> shows the sheet as it will come out: on both sides or one, in colour or not, all the pages or some, such as "1-5, 8". Two or four pages can share a side, or make a booklet to be folded in the middle. Your notes are printed or left out, as you like, and the paper is white even when you read at night. Comics are printed too.
+
+<p align="center">
+  <img src="docs/print.png" width="80%" alt="The panel for printing, with a side of a booklet on the left and the choices on the right">
+</p>
+
 ## Why Velina
 
 - **It opens at once.** Pages are drawn as you reach them, and a comic is read one page at a time however big the file is. The memory they took is given back when you stop.
@@ -83,7 +91,7 @@ Only your notes go in the file you open, and only when you press <kbd>Ctrl</kbd>
 
 Notes carry no name unless you give one, in the menu. Where the author of a PDF does not allow comments, Velina says so and leaves it alone. Links that would open a file of the computer or start a program do nothing.
 
-What it does not do: change the text or the pages, sign digitally, print (printing is next). In forms it does not run JavaScript, so sums and formats made with the usual functions work and scripts of the author's own do not. Forms made for Adobe Reader alone (dynamic XFA) cannot be filled. Filling or turning a signed PDF may make its signature invalid in the copy.
+What it does not do: change the text or the pages, sign digitally. In forms it does not run JavaScript, so sums and formats made with the usual functions work and scripts of the author's own do not. Forms made for Adobe Reader alone (dynamic XFA) cannot be filled. Filling or turning a signed PDF may make its signature invalid in the copy.
 
 ## Install
 
@@ -96,7 +104,7 @@ chmod +x Velina-*.AppImage
 
 [Gear Lever](https://github.com/mijorus/gearlever) can add it to the menu and keep it up to date, with the `.zsync` file beside it on the release. It is published only here, on [GitHub Releases](https://github.com/echidistanti/velina/releases).
 
-**Requirements:** Linux, 64 bit, as recent as Ubuntu 22.04, with Vulkan or OpenGL.
+**Requirements:** Linux, 64 bit, as recent as Ubuntu 22.04, with Vulkan or OpenGL. To print, CUPS, which nearly every system has already.
 
 ## Keys
 
@@ -105,6 +113,7 @@ chmod +x Velina-*.AppImage
 | <kbd>Ctrl</kbd>+<kbd>O</kbd> | Open |
 | <kbd>Ctrl</kbd>+<kbd>S</kbd> | Save the notes in the file |
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd> | Save a copy, noted, filled and turned as it is |
+| <kbd>Ctrl</kbd>+<kbd>P</kbd> | Print |
 | <kbd>F6</kbd> | The tools for the notes |
 | <kbd>H</kbd>, <kbd>U</kbd>, <kbd>K</kbd> | Highlight, underline, strike out: the text selected, or what you drag over next |
 | <kbd>N</kbd>, <kbd>T</kbd>, <kbd>D</kbd>, <kbd>E</kbd>, <kbd>I</kbd> | Comment, write on the page, draw, erase, put a picture; <kbd>Esc</kbd> puts the tool down |
