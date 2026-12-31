@@ -251,7 +251,7 @@ impl Velina {
         self.unselect();
         self.noting.offering = false;
         self.noting.open = true;
-        self.noting.tool = Some(tool).filter(|_| self.noting.tool != Some(tool));
+        self.noting.tool = (self.noting.tool != Some(tool)).then_some(tool);
         cx.notify();
     }
 
