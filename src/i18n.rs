@@ -143,6 +143,9 @@ pub struct Words {
     pub face_mono: &'static str,
     pub smaller: &'static str,
     pub bigger: &'static str,
+    pub black: &'static str,
+    pub menu_underline: &'static str,
+    pub menu_strike: &'static str,
     pub colours: [&'static str; 5],
 }
 
@@ -287,6 +290,9 @@ const IT: Words = Words {
     face_mono: "Macchina da scrivere",
     smaller: "Più piccolo",
     bigger: "Più grande",
+    black: "Nero",
+    menu_underline: "Sottolinea",
+    menu_strike: "Barra",
     colours: ["Giallo", "Verde", "Blu", "Rosa", "Arancione"],
 };
 
@@ -431,6 +437,9 @@ const EN: Words = Words {
     face_mono: "Typewriter",
     smaller: "Smaller",
     bigger: "Bigger",
+    black: "Black",
+    menu_underline: "Underline",
+    menu_strike: "Strike out",
     colours: ["Yellow", "Green", "Blue", "Pink", "Orange"],
 };
 

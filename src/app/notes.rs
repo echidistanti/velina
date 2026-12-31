@@ -3,7 +3,7 @@
 use super::*;
 use crate::draft::{Draft, beside};
 use crate::look::{control, icon};
-use crate::notes::{self, COLOURS, Face, Kind, New, Note, Picture, Point, ROOM, RUBBER, Rect, SIZES, STICKY, THICK};
+use crate::notes::{self, Face, Kind, New, Note, Picture, Point, ROOM, RUBBER, Rect, SIZES, STICKY, THICK};
 use gpui_kit::component::input::{Textarea, TextareaState};
 use gpui_kit::component::{Sizable as _, Size};
 use gpui_kit::{
@@ -240,8 +240,6 @@ pub struct Noting {
     lines: u64,
     writing: Option<Writing>,
     menu: Option<PagesMenu>,
-    /// The mark the colours of the menu are for.
-    style: Option<Kind>,
     wet: Vec<Wet>,
     /// What each mark is on, once found.
     phrases: HashMap<(usize, usize), SharedString>,
@@ -275,8 +273,7 @@ impl Noting {
 
     fn colour(&self, tool: Tool) -> usize {
         self.colours[tool as usize].unwrap_or(match tool {
-            Tool::Underline | Tool::Words | Tool::Draw => 2,
-            Tool::Strike => 4,
+            Tool::Draw => 3,
             _ => 0,
         })
     }
@@ -1033,7 +1030,7 @@ impl Velina {
         true
     }
 
-    /// The five colours, one to choose.
+    /// The colours of a kind of note, one to choose. Not for those that have only one.
     fn dots(
         &self,
         id: &'static str,
@@ -1043,8 +1040,14 @@ impl Velina {
         cx: &mut Context<Self>,
         act: impl Fn(&mut Self, usize, &mut Window, &mut Context<Self>) + Copy + 'static,
     ) -> AnyElement {
-        let dots = (0..COLOURS).map(|ix| {
-            let (app, name) = (cx.entity().downgrade(), self.words.colours[ix]);
+        let all = kind.colours();
+        let dots = (0..all.len()).map(|ix| {
+            // Where there is black, it comes before the others.
+            let name = match ix.checked_sub(all.len().saturating_sub(self.words.colours.len())) {
+                Some(ix) => self.words.colours[ix],
+                None => self.words.black,
+            };
+            let app = cx.entity().downgrade();
             let el = control((id, ix), Role::Button, name, true, p)
                 .size(u(26.0))
                 .flex()
@@ -1097,7 +1100,10 @@ impl Velina {
             .collect();
         let line = || div().w(px(1.0)).h(u(20.0)).mx(u(6.0)).bg(p.line).flex_shrink_0();
         let held = self.noting.tool;
-        let colours = held.and_then(|tool| Some((tool, tool.kind()?))).map(|(tool, kind)| {
+        let colours = held
+            .and_then(|tool| Some((tool, tool.kind()?)))
+            .filter(|(_, kind)| kind.colours().len() > 1);
+        let colours = colours.map(|(tool, kind)| {
             let on = Some(self.noting.colour(tool));
             self.dots("colour", kind, on, p, cx, |app, ix, window, cx| {
                 // What is being drawn keeps the colour it has.
@@ -1167,7 +1173,7 @@ impl Velina {
             let [x0, y0, x1, y1] = place(rect);
             div().absolute().left(x0).top(y0).w(x1 - x0).h(y1 - y0)
         };
-        let ink = |kind: Kind, colour: usize| gpui_kit::Hsla::from(gpui_kit::rgb(kind.colour(colour)));
+        let ink = |kind: Kind, colour: usize| gpui_kit::Hsla::from(gpui_kit::rgb(self.toned.ink(kind.colour(colour))));
 
         // The comments can be read by resting on them, unless a tool is in hand.
         if n.tool.is_none() && n.writing.is_none() && self.presenting.is_none() {
@@ -1397,7 +1403,8 @@ impl Velina {
                 let [x, y] = doc.seen_point(page, at);
                 let (face, size) = self.letters(cx);
                 let paper: gpui_kit::Hsla = gpui_kit::rgb(self.toned.paper(false)).into();
-                let ink = gpui_kit::rgb(Kind::Words.colour(self.noting.colour(Tool::Words)));
+                let colour = self.noting.colour(Tool::Words);
+                let ink = gpui_kit::rgb(self.toned.ink(Kind::Words.colour(colour)));
                 let field = Textarea::new(state)
                     .aria_label(self.words.kind_words)
                     .appearance(false)
@@ -1416,6 +1423,27 @@ impl Velina {
                     .bg(paper)
                     .shadow(look::ring(p))
                     .child(field);
+                // With the tool in hand these are in the bar; without, there is nowhere else to choose them.
+                let choice = (self.noting.tool != Some(Tool::Words)).then(|| {
+                    let colours = self.dots("here-colour", Kind::Words, Some(colour), p, cx, |app, ix, _, cx| {
+                        app.noting.colours[Tool::Words as usize] = Some(ix);
+                        cx.notify();
+                    });
+                    v_flex()
+                        .occlude()
+                        .cursor_default()
+                        .flex_shrink_0()
+                        .p(u(6.0))
+                        .gap(u(4.0))
+                        .rounded(u(10.0))
+                        .bg(p.panel)
+                        .border_1()
+                        .border_color(p.line)
+                        .shadow_lg()
+                        .child(self.letters_row("here", (face, size), p, cx))
+                        .child(colours)
+                });
+                let field = v_flex().items_start().gap(u(8.0)).child(field).children(choice);
                 // The letters are where they will stay.
                 let left = px((x + ROOM) * scale - INSET);
                 let el = div().absolute().left(left).top(px((y + ROOM) * scale));
@@ -1478,9 +1506,9 @@ impl Velina {
                 .when(!author.is_empty(), |s| s.child(text(author.clone(), 12.0, p.muted)))
                 .child(text(words.clone(), 13.0, p.text))
         });
-        let colours = (open && !matches!(kind, Kind::Other | Kind::Picture)).then(|| {
+        let colours = (open && kind.colours().len() > 1).then(|| {
             let on = match note {
-                Some(note) => (0..COLOURS).find(|&ix| Some(kind.colour(ix)) == note.colour),
+                Some(note) => kind.colours().iter().position(|&c| Some(c) == note.colour),
                 None => Some(self.noting.colour(Tool::Comment)),
             };
             self.dots("note-colour", kind, on, p, cx, |app, ix, window, cx| {
@@ -1656,31 +1684,30 @@ impl Velina {
         if self.selecting() {
             rows.push(self.menu_line("menu-copy", w.menu_copy, "Ctrl+C", p, cx, |app, _, cx| app.copy(cx)));
             if self.notable() {
-                let style = self.noting.style.unwrap_or(Kind::Highlight);
-                let styles = [Tool::Highlight, Tool::Underline, Tool::Strike].map(|tool| {
-                    let on = Some(tool.mark() == Some(style));
-                    let id = match tool {
-                        Tool::Highlight => "menu-highlight",
-                        Tool::Underline => "menu-underline",
-                        _ => "menu-strike",
-                    };
-                    self.tool(id, tool.icon(), tool.name(&w), on, p, cx, move |app, _, cx| {
-                        app.noting.style = tool.mark();
-                        cx.notify();
-                    })
-                });
-                let colours = self.dots("menu-colour", style, None, p, cx, |app, ix, window, cx| {
+                let colours = self.dots("menu-colour", Kind::Highlight, None, p, cx, |app, ix, window, cx| {
                     app.close_pages_menu(cx);
-                    let style = app.noting.style.unwrap_or(Kind::Highlight);
-                    let tool = Tool::ALL.into_iter().find(|tool| tool.kind() == Some(style));
-                    if let Some(tool) = tool {
-                        app.noting.colours[tool as usize] = Some(ix);
-                    }
-                    app.mark(style, ix, window, cx);
+                    app.noting.colours[Tool::Highlight as usize] = Some(ix);
+                    app.mark(Kind::Highlight, ix, window, cx);
                 });
                 rows.push(line().into_any_element());
-                rows.push(h_flex().px(u(4.0)).gap(u(2.0)).children(styles).into_any_element());
-                rows.push(div().px(u(5.0)).child(colours).into_any_element());
+                rows.push(
+                    h_flex()
+                        .px(u(10.0))
+                        .py(u(2.0))
+                        .gap(u(8.0))
+                        .child(icon("highlight", 17.0, p.text))
+                        .child(colours)
+                        .into_any_element(),
+                );
+                // One press is enough for these: they are always black.
+                let under = |app: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                    app.mark(Kind::Underline, 0, window, cx);
+                };
+                rows.push(self.menu_line("menu-underline", w.menu_underline, "U", p, cx, under));
+                let through = |app: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                    app.mark(Kind::Strike, 0, window, cx);
+                };
+                rows.push(self.menu_line("menu-strike", w.menu_strike, "K", p, cx, through));
                 rows.push(line().into_any_element());
                 let comment = |app: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
                     app.comment_chosen(window, cx);
@@ -1697,8 +1724,8 @@ impl Velina {
                     }),
                 );
             }
-            if open && !matches!(note.kind, Kind::Other | Kind::Picture) {
-                let on = (0..COLOURS).find(|&ix| Some(note.kind.colour(ix)) == note.colour);
+            if open && note.kind.colours().len() > 1 {
+                let on = note.kind.colours().iter().position(|&c| Some(c) == note.colour);
                 let colours = self.dots("menu-paint", note.kind, on, p, cx, |app, ix, window, cx| {
                     let on = app.noting.menu.take().and_then(|menu| menu.note);
                     let Some((page, index)) = on else {
@@ -1883,7 +1910,12 @@ impl Velina {
                 .whitespace_nowrap()
                 .text_ellipsis()
         };
-        let colour = note.colour.map_or(p.edge, |colour| gpui_kit::rgb(colour).into());
+        let colour = match note.colour {
+            // Black would not be seen in a dark window.
+            Some(0) => p.text,
+            Some(colour) => gpui_kit::rgb(colour).into(),
+            None => p.edge,
+        };
         let (page, index, rect) = (note.page, note.index, note.rect);
         let row = control(("note-row", ix), Role::Button, first.clone(), true, p)
             .w_full()

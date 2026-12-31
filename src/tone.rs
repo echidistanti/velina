@@ -35,6 +35,13 @@ impl Tone {
         u32::from_be_bytes([0, r, g, b])
     }
 
+    /// What a colour written on the paper becomes in this light.
+    pub fn ink(self, colour: u32) -> u32 {
+        let [_, r, g, b] = colour.to_be_bytes();
+        let [r, g, b] = self.of([r, g, b], false);
+        u32::from_be_bytes([0, r, g, b])
+    }
+
     fn of(self, rgb: [u8; 3], comic: bool) -> [u8; 3] {
         let times = |by: [u16; 3]| std::array::from_fn(|i| (u16::from(rgb[i]) * by[i] / 255) as u8);
         match (self, comic) {

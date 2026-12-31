@@ -76,9 +76,10 @@ pub const STICKY: f32 = annot::NOTE_SIZE as f32;
 
 /// The colours to choose from. Light behind the text: at night they turn dark, and the letters are still read.
 const SOFT: [u32; 5] = [0xffe88f, 0xb9efaa, 0xa9dcff, 0xffbbdc, 0xffcd9c];
-/// The same for lines and words, which on white have to be darker.
-const STRONG: [u32; 5] = [0xa66300, 0x1f7a3a, 0x1d5fd1, 0xc2186b, 0xc8371b];
-pub const COLOURS: usize = SOFT.len();
+/// The same for words and drawings, which on white have to be darker.
+const STRONG: [u32; 6] = [0x000000, 0xa66300, 0x1f7a3a, 0x1d5fd1, 0xc2186b, 0xc8371b];
+/// A line under some text, or through it, is black as in a book.
+const LINE: [u32; 1] = [0x000000];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
@@ -97,14 +98,19 @@ pub enum Kind {
 }
 
 impl Kind {
-    /// One of the colours to choose from, for this kind of note.
+    /// The colours to choose from, for this kind of note.
+    pub fn colours(self) -> &'static [u32] {
+        match self {
+            Self::Highlight | Self::Comment => &SOFT,
+            Self::Underline | Self::Strike => &LINE,
+            Self::Words | Self::Drawing => &STRONG,
+            Self::Picture | Self::Other => &[],
+        }
+    }
+
     pub fn colour(self, which: usize) -> u32 {
-        let all = if matches!(self, Self::Highlight | Self::Comment) {
-            SOFT
-        } else {
-            STRONG
-        };
-        all[which % COLOURS]
+        let all = self.colours();
+        all.get(which % all.len().max(1)).copied().unwrap_or_default()
     }
 
     fn markup(self) -> Option<Markup> {
