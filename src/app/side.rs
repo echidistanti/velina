@@ -6,7 +6,7 @@ use crate::look::{self, Pal, icon, press, text, u};
 use crate::memory::Settings;
 use crate::outline;
 use crate::turn::Turn;
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, Context, FontWeight, MouseButton, RenderImage, Role, ScrollStrategy, SharedString,
