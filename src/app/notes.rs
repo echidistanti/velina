@@ -3,7 +3,7 @@
 use super::*;
 use crate::draft::{Draft, beside};
 use crate::look::{control, icon};
-use crate::notes::{self, COLOURS, Kind, LETTERS, New, Note, Point, ROOM, RUBBER, Rect, STICKY, THICK};
+use crate::notes::{self, COLOURS, Kind, LETTERS, New, Note, Picture, Point, ROOM, RUBBER, Rect, STICKY, THICK};
 use gpui_kit::component::input::{Textarea, TextareaState};
 use gpui_kit::component::{Sizable as _, Size};
 use gpui_kit::{
@@ -19,6 +19,11 @@ const INSET: f32 = 4.0;
 const WIDEST_WORDS: f32 = 320.0;
 /// The lines of a drawing made without stopping are one note.
 const PAUSE: Duration = Duration::from_millis(1200);
+/// How big a picture is put down, in points: about a signature. From there it is sized by its corners.
+const SIGNATURE: (f32, f32) = (170.0, 120.0);
+const SMALLEST: f32 = 12.0;
+/// How far from a corner it is still taken, on the screen.
+const REACH: f32 = 9.0;
 /// A longer comment is cut where the pointer only rests on it.
 const LONGEST: usize = 300;
 
@@ -31,10 +36,11 @@ pub enum Tool {
     Words,
     Draw,
     Erase,
+    Picture,
 }
 
 impl Tool {
-    const ALL: [Self; 7] = [
+    const ALL: [Self; 8] = [
         Self::Highlight,
         Self::Underline,
         Self::Strike,
@@ -42,6 +48,7 @@ impl Tool {
         Self::Words,
         Self::Draw,
         Self::Erase,
+        Self::Picture,
     ];
 
     /// What it makes.
@@ -53,7 +60,7 @@ impl Tool {
             Self::Comment => Kind::Comment,
             Self::Words => Kind::Words,
             Self::Draw => Kind::Drawing,
-            Self::Erase => return None,
+            Self::Erase | Self::Picture => return None,
         })
     }
 
@@ -71,6 +78,7 @@ impl Tool {
             Self::Words => "words",
             Self::Draw => "draw",
             Self::Erase => "eraser",
+            Self::Picture => "picture",
         }
     }
 
@@ -83,6 +91,7 @@ impl Tool {
             Self::Words => w.pen_words,
             Self::Draw => w.pen_draw,
             Self::Erase => w.pen_erase,
+            Self::Picture => w.pen_picture,
         }
     }
 }
@@ -95,6 +104,7 @@ fn kind_name(kind: Kind, w: &Words) -> &'static str {
         Kind::Comment => w.kind_comment,
         Kind::Words => w.kind_words,
         Kind::Drawing => w.kind_drawing,
+        Kind::Picture => w.kind_picture,
         Kind::Other => w.kind_other,
     }
 }
@@ -138,6 +148,38 @@ struct Sketch {
     lines: Vec<Vec<Point>>,
 }
 
+/// A picture being moved, or sized by a corner.
+struct Grip {
+    from: Point,
+    was: Rect,
+    now: Rect,
+    /// The corner that stays where it is.
+    fixed: Option<Point>,
+}
+
+/// Where a picture goes when the mouse that took it comes to a point, on a page this big.
+fn moved(was: Rect, from: Point, to: Point, fixed: Option<Point>, (w, h): (f32, f32)) -> Rect {
+    let [x0, y0, x1, y1] = was;
+    let Some([ax, ay]) = fixed else {
+        // Never off the page, where it could not be taken back.
+        let across = (to[0] - from[0]).clamp((-x0).min(0.0), (w - x1).max(0.0));
+        let down = (to[1] - from[1]).clamp((-y0).min(0.0), (h - y1).max(0.0));
+        return [x0 + across, y0 + down, x1 + across, y1 + down];
+    };
+    // As wide for its height as it was.
+    let shape = (y1 - y0) / (x1 - x0).max(0.1);
+    let (right, below) = (ax < (x0 + x1) * 0.5, ay < (y0 + y1) * 0.5);
+    let room = if right { w - ax } else { ax };
+    let room = room.min(if below { h - ay } else { ay } / shape);
+    let along = if right { to[0] - ax } else { ax - to[0] };
+    let away = if below { to[1] - ay } else { ay - to[1] };
+    let wide = along.max(away / shape).min(room).max(SMALLEST);
+    let tall = wide * shape;
+    let (x0, x1) = if right { (ax, ax + wide) } else { (ax - wide, ax) };
+    let (y0, y1) = if below { (ay, ay + tall) } else { (ay - tall, ay) };
+    [x0, y0, x1, y1]
+}
+
 #[derive(Default)]
 pub struct Noting {
     /// The bar with the tools shows.
@@ -162,6 +204,11 @@ pub struct Noting {
     phrases: HashMap<(usize, usize), SharedString>,
     list: UniformListScrollHandle,
     naming: Option<(Entity<InputState>, Subscription)>,
+    /// The picture in hand, ready to be put down.
+    picture: Option<Arc<Picture>>,
+    /// The picture on a page that shows its corners.
+    picked: Option<(usize, usize)>,
+    grip: Option<Grip>,
 }
 
 impl Noting {
@@ -176,7 +223,7 @@ impl Noting {
     /// The pointer over a page.
     pub fn cursor(&self) -> CursorStyle {
         match self.tool {
-            Some(Tool::Comment | Tool::Words | Tool::Draw | Tool::Erase) => CursorStyle::Crosshair,
+            Some(Tool::Comment | Tool::Words | Tool::Draw | Tool::Erase | Tool::Picture) => CursorStyle::Crosshair,
             _ => CursorStyle::IBeam,
         }
     }
@@ -196,6 +243,8 @@ impl Noting {
 
     pub fn forget_wet(&mut self) {
         self.wet.clear();
+        self.picked = None;
+        self.grip = None;
     }
 
     pub fn forget_phrases(&mut self) {
@@ -253,8 +302,16 @@ impl Velina {
         }
         self.unselect();
         self.noting.offering = false;
+        self.noting.picked = None;
         self.noting.open = true;
         self.noting.tool = (self.noting.tool != Some(tool)).then_some(tool);
+        if self.noting.tool == Some(Tool::Picture) && self.noting.picture.is_none() {
+            // The one of the last time, if it is still there.
+            match cx.global::<Settings>().picture.clone().filter(|path| path.is_file()) {
+                Some(path) => self.load_picture(path, window, cx),
+                None => self.choose_picture(window, cx),
+            }
+        }
         cx.notify();
     }
 
@@ -264,6 +321,138 @@ impl Velina {
         self.noting.path = None;
         self.noting.offering = false;
         cx.notify();
+    }
+
+    fn choose_picture(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let paths = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: None,
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let path = match paths.await {
+                Ok(Ok(Some(paths))) => paths.into_iter().next(),
+                _ => None,
+            };
+            // The window may have been closed while the file dialog was up.
+            let _ = this.update_in(cx, |app, window, cx| match path {
+                Some(path) => app.load_picture(path, window, cx),
+                // Thought better of it.
+                None if app.noting.picture.is_none() && app.noting.tool == Some(Tool::Picture) => {
+                    app.drop_tool(window, cx)
+                }
+                None => {}
+            });
+        })
+        .detach();
+    }
+
+    fn load_picture(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let from = path.clone();
+        let reading = cx.background_executor().spawn(async move { Picture::open(&from) });
+        cx.spawn_in(window, async move |this, cx| {
+            let read = reading.await;
+            // The window may have been closed in the meantime.
+            let _ = this.update_in(cx, |app, window, cx| match read {
+                Ok(picture) => {
+                    app.noting.picture = Some(Arc::new(picture));
+                    if cx.global::<Settings>().picture.as_ref() != Some(&path) {
+                        menu::set(|settings| settings.picture = Some(path), cx);
+                    }
+                    cx.notify();
+                }
+                Err(why) => {
+                    eprintln!("Velina: cannot read the picture: {why}");
+                    app.tell(app.words.picture_failed, cx);
+                    if app.noting.picture.is_none() && app.noting.tool == Some(Tool::Picture) {
+                        app.drop_tool(window, cx);
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Puts the picture in hand on a page, around a point.
+    fn put_picture(&mut self, page: usize, [x, y]: Point, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(picture) = self.noting.picture.clone() else {
+            return;
+        };
+        let (w, h) = self.sheet_size(page);
+        let (wide, high) = (picture.wide as f32, picture.high as f32);
+        let fit = (SIGNATURE.0.min(w * 0.8) / wide).min(SIGNATURE.1.min(h * 0.8) / high);
+        let (wide, high) = ((wide * fit).max(1.0), (high * fit).max(1.0));
+        let left = (x - wide * 0.5).clamp(0.0, (w - wide).max(0.0));
+        let top = (y - high * 0.5).clamp(0.0, (h - high).max(0.0));
+        let rect = [left, top, left + wide, top + high];
+        let author = cx.global::<Settings>().author.clone();
+        let put = |draft: &mut Draft| draft.stamp(page, &picture, rect, &author).map(Some);
+        if let Some(index) = self.mend(vec![page], put, window, cx) {
+            // One is enough most of the times, and now it is to be put in its place.
+            self.noting.tool = None;
+            self.noting.picked = Some((page, index));
+            self.tell(self.words.picture_told, cx);
+        }
+    }
+
+    pub(super) fn delete_picked(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((page, index)) = self.noting.picked.take() {
+            self.noting.grip = None;
+            let delete = |draft: &mut Draft| draft.delete(page, index).map(Some);
+            self.mend(vec![page], delete, window, cx);
+            cx.notify();
+        }
+    }
+
+    /// Whether a note is a picture that can be moved.
+    fn movable(&self, note: &Note) -> bool {
+        note.kind == Kind::Picture && !note.locked && self.notable()
+    }
+
+    /// Takes hold of a picture there, or of a corner of the one picked.
+    fn take_hold(&mut self, page: usize, at: Point) -> bool {
+        let State::Open(doc) = &self.state else {
+            return false;
+        };
+        if let Some(note) = self
+            .noting
+            .picked
+            .filter(|(on, _)| *on == page)
+            .and_then(|(page, index)| self.note_at(page, index))
+        {
+            let [x0, y0, x1, y1] = note.rect;
+            let reach = REACH * self.sheet_size(page).0.min(self.sheet_size(page).1)
+                / f32::from(self.size(page).0.min(self.size(page).1)).max(1.0);
+            let corners = [
+                ([x0, y0], [x1, y1]),
+                ([x1, y0], [x0, y1]),
+                ([x0, y1], [x1, y0]),
+                ([x1, y1], [x0, y0]),
+            ];
+            let near = |[x, y]: Point| (at[0] - x).abs() <= reach && (at[1] - y).abs() <= reach;
+            if let Some((_, fixed)) = corners.into_iter().find(|(corner, _)| near(*corner)) {
+                self.noting.grip = Some(Grip {
+                    from: at,
+                    was: note.rect,
+                    now: note.rect,
+                    fixed: Some(fixed),
+                });
+                return true;
+            }
+        }
+        let Some(note) = notes::under(doc.notes(), page, at).filter(|note| self.movable(note)) else {
+            return false;
+        };
+        let (picked, rect) = ((note.page, note.index), note.rect);
+        self.noting.picked = Some(picked);
+        self.noting.grip = Some(Grip {
+            from: at,
+            was: rect,
+            now: rect,
+            fixed: None,
+        });
+        true
     }
 
     /// Changes the notes of some pages, in one step to undo. None if nothing changed.
@@ -451,9 +640,15 @@ impl Velina {
         if !self.commit(window, cx) {
             return;
         }
-        let Some(words) = self.note_at(page, index).map(|note| note.words.clone()) else {
+        let Some(note) = self.note_at(page, index) else {
             return;
         };
+        if self.movable(note) {
+            self.noting.picked = Some((page, index));
+            cx.notify();
+            return;
+        }
+        let words = note.words.clone();
         self.write_about(About::Note(page, index), words, self.words.note_hint, window, cx);
     }
 
@@ -465,6 +660,8 @@ impl Velina {
             self.settle_writing(window, cx);
         } else if self.noting.tool.is_some() {
             self.drop_tool(window, cx);
+        } else if self.noting.picked.take().is_some() {
+            self.noting.grip = None;
         } else {
             // With the colours goes the selection too, as it did without them.
             self.noting.offering = false;
@@ -490,6 +687,17 @@ impl Velina {
             let (w, h) = self.sheet_size(page);
             (0.0..=w).contains(&x) && (0.0..=h).contains(&y)
         });
+        if self.noting.tool.is_none()
+            && let Some((page, at)) = on
+            && self.take_hold(page, at)
+        {
+            self.leave_field(window, cx);
+            window.prevent_default();
+            self.focus.focus(window, cx);
+            cx.notify();
+            return true;
+        }
+        self.noting.picked = None;
         let Some(tool) = self.noting.tool else {
             // On a link, that comes first.
             self.noting.pressed = on.filter(|&(page, at)| !self.on_link(page, at)).and_then(|(page, at)| {
@@ -539,6 +747,7 @@ impl Velina {
                 let at = [at[0] - ROOM, (at[1] - LETTERS * 0.7).max(0.0)];
                 self.write_about(About::Words(page, at), String::new(), self.words.words_hint, window, cx)
             }
+            Tool::Picture => self.put_picture(page, at, window, cx),
             Tool::Draw | Tool::Erase => {
                 let colour = self.noting.colour(tool);
                 let same = |sketch: &Sketch| tool == Tool::Draw && sketch.page == page && sketch.colour == colour;
@@ -565,6 +774,18 @@ impl Velina {
 
     /// The mouse moved with the button down: whether that was for a tool.
     pub(super) fn drag_note(&mut self, to: gpui_kit::Point<Pixels>, cx: &mut Context<Self>) -> bool {
+        if self.noting.grip.is_some() {
+            if let (Some((page, at)), Some((on, _))) = (self.point_at(to), self.noting.picked)
+                && page == on
+            {
+                let size = self.sheet_size(page);
+                if let Some(grip) = &mut self.noting.grip {
+                    grip.now = moved(grip.was, grip.from, at, grip.fixed, size);
+                    cx.notify();
+                }
+            }
+            return true;
+        }
         let Some(tool) = self.noting.tool.filter(|tool| tool.mark().is_none()) else {
             return false;
         };
@@ -589,6 +810,14 @@ impl Velina {
     /// The button of the mouse came up, wherever that was.
     pub(super) fn released_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !std::mem::take(&mut self.noting.down) {
+            return;
+        }
+        if let Some(grip) = self.noting.grip.take() {
+            if let Some((page, index)) = self.noting.picked.filter(|_| grip.now != grip.was) {
+                let place = |draft: &mut Draft| draft.reshape(page, index, grip.now).map(Some);
+                self.mend(vec![page], place, window, cx);
+            }
+            cx.notify();
             return;
         }
         let pressed = self.noting.pressed.take();
@@ -732,7 +961,29 @@ impl Velina {
                 cx.notify();
             })
         });
-        let hint = if held.is_some() { w.pen_down } else { w.pen_hint };
+        let hint = match held {
+            Some(Tool::Picture) => w.picture_hint,
+            Some(_) => w.pen_down,
+            None => w.pen_hint,
+        };
+        let app = cx.entity().downgrade();
+        let another = (held == Some(Tool::Picture)).then(|| {
+            let el = control("picture-other", Role::Button, w.picture_other, true, p)
+                .h(u(26.0))
+                .px(u(10.0))
+                .flex()
+                .flex_shrink_0()
+                .items_center()
+                .rounded(u(6.0))
+                .border_1()
+                .border_color(p.edge)
+                .hover(move |s| s.bg(p.hover))
+                .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+                .child(text(w.picture_other, 12.5, p.text).whitespace_nowrap());
+            press(el, true, None, move |_, window, cx| {
+                let _ = app.update(cx, |app, cx| app.choose_picture(window, cx));
+            })
+        });
         Some(
             h_flex()
                 .id("pens")
@@ -746,6 +997,7 @@ impl Velina {
                 .border_color(p.line)
                 .children(tools)
                 .when_some(colours, |row, colours| row.child(line()).child(colours))
+                .when_some(another, |row, another| row.child(line()).child(another))
                 .child(div().flex_1().min_w(u(8.0)))
                 .when(wide >= px(620.0), |row| {
                     row.child(text(hint, 12.0, p.muted).whitespace_nowrap().px(u(6.0)))
@@ -864,8 +1116,87 @@ impl Velina {
             out.push(paint.absolute().top_0().left_0().size_full().into_any_element());
         }
 
+        out.extend(self.picked_on(page, scale, p, cx));
         out.extend(self.writing_on(page, scale, p, cx));
         out.extend(self.offer_on(page, scale, p, cx));
+        out
+    }
+
+    /// The corners of the picture picked, if it is on this page, and the way to be rid of it.
+    fn picked_on(&self, page: usize, scale: f32, p: Pal, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let (State::Open(doc), Some((on, index))) = (&self.state, self.noting.picked) else {
+            return Vec::new();
+        };
+        let Some(note) = self
+            .note_at(on, index)
+            .filter(|_| on == page && self.presenting.is_none())
+        else {
+            return Vec::new();
+        };
+        let grip = self.noting.grip.as_ref();
+        let rect = grip.map_or(note.rect, |grip| grip.now);
+        let [x0, y0, x1, y1] = doc.seen(page, rect).map(|v| px(v * scale));
+        let ink = look::on_page(self.toned);
+        let mut out = vec![
+            div()
+                .id("picked")
+                .absolute()
+                .left(x0)
+                .top(y0)
+                .w(x1 - x0)
+                .h(y1 - y0)
+                .border_1()
+                .border_color(ink)
+                .cursor(CursorStyle::OpenHand)
+                .into_any_element(),
+        ];
+        let paper = gpui_kit::rgb(self.toned.paper(false));
+        for (ix, (x, y)) in [(x0, y0), (x1, y0), (x0, y1), (x1, y1)].into_iter().enumerate() {
+            let cursor = if ix == 0 || ix == 3 {
+                CursorStyle::ResizeUpLeftDownRight
+            } else {
+                CursorStyle::ResizeUpRightDownLeft
+            };
+            out.push(
+                div()
+                    .id(("corner", ix))
+                    .absolute()
+                    .left(x - px(5.0))
+                    .top(y - px(5.0))
+                    .size(px(10.0))
+                    .rounded(px(2.0))
+                    .bg(paper)
+                    .border_2()
+                    .border_color(ink)
+                    .cursor(cursor)
+                    .into_any_element(),
+            );
+        }
+        // Out of the way while it moves.
+        if grip.is_none() {
+            let w = self.words;
+            let app = cx.entity().downgrade();
+            let el = control("picture-delete", Role::Button, w.picture_delete, true, p)
+                .size(u(30.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(u(8.0))
+                .bg(p.panel)
+                .border_1()
+                .border_color(p.line)
+                .shadow_md()
+                .occlude()
+                .cursor_default()
+                .hover(move |s| s.bg(p.hover))
+                .child(icon("delete", 17.0, p.text));
+            let delete = press(el, true, Some(w.picture_delete.into()), move |_, window, cx| {
+                let _ = app.update(cx, |app, cx| app.delete_picked(window, cx));
+            });
+            let delete = anchored().snap_to_window_with_margin(px(8.0)).child(delete);
+            let el = div().absolute().left(x0).top(y1 + px(10.0));
+            out.push(el.child(deferred(delete)).into_any_element());
+        }
         out
     }
 
@@ -987,7 +1318,7 @@ impl Velina {
                 .when(!author.is_empty(), |s| s.child(text(author.clone(), 12.0, p.muted)))
                 .child(text(words.clone(), 13.0, p.text))
         });
-        let colours = (open && kind != Kind::Other).then(|| {
+        let colours = (open && !matches!(kind, Kind::Other | Kind::Picture)).then(|| {
             let on = match note {
                 Some(note) => (0..COLOURS).find(|&ix| Some(kind.colour(ix)) == note.colour),
                 None => Some(self.noting.colour(Tool::Comment)),
@@ -1174,7 +1505,8 @@ impl Velina {
             None if words.is_empty() => (kind.into(), note.author.clone().into()),
             None => (words.into(), kind.into()),
         };
-        let on = matches!(&self.noting.writing, Some(w) if w.about == About::Note(note.page, note.index));
+        let on = matches!(&self.noting.writing, Some(w) if w.about == About::Note(note.page, note.index))
+            || self.noting.picked == Some((note.page, note.index));
         let app = cx.entity().downgrade();
         let line = |words: SharedString, size: f32, color| {
             text(words, size, color)
@@ -1345,5 +1677,31 @@ impl Velina {
             .items_center()
             .justify_center();
         Some(veil.child(card).into_any_element())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PAGE: (f32, f32) = (600.0, 800.0);
+
+    #[test]
+    fn a_picture_moves_but_not_off_the_page() {
+        let was = [100.0, 100.0, 200.0, 150.0];
+        let to = |x, y| moved(was, [150.0, 120.0], [x, y], None, PAGE);
+        assert_eq!(to(160.0, 100.0), [110.0, 80.0, 210.0, 130.0]);
+        assert_eq!(to(-900.0, 9000.0), [0.0, 750.0, 100.0, 800.0]);
+    }
+
+    #[test]
+    fn a_picture_keeps_its_shape_from_every_corner() {
+        let was = [100.0, 100.0, 200.0, 150.0];
+        let to = |x, y, fixed| moved(was, [0.0, 0.0], [x, y], Some(fixed), PAGE);
+        assert_eq!(to(300.0, 160.0, [100.0, 100.0]), [100.0, 100.0, 300.0, 200.0]);
+        assert_eq!(to(50.0, 130.0, [200.0, 150.0]), [50.0, 75.0, 200.0, 150.0]);
+        // Pulled past the corner that stays, it is only small; past the page, it stops there.
+        assert_eq!(to(0.0, 0.0, [100.0, 100.0]), [100.0, 100.0, 112.0, 106.0]);
+        assert_eq!(to(9000.0, 160.0, [100.0, 100.0]), [100.0, 100.0, 600.0, 350.0]);
     }
 }

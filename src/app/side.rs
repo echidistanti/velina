@@ -10,7 +10,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, Context, FontWeight, MouseButton, RenderImage, Role, ScrollStrategy, SharedString,
-    UniformListScrollHandle, Window, div, img, uniform_list,
+    UniformListScrollHandle, Window, div, img, px, uniform_list,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::hash_map::Entry;
@@ -131,13 +131,22 @@ impl Velina {
             Tab::Index => self.index_list(p, cx),
             Tab::Notes => self.notes_list(p, cx),
         };
-        let tabs = h_flex()
+        // The line under the tabs breaks where the one in use opens on what it shows.
+        let end = || div().w(u(6.0)).flex_shrink_0().border_b_1().border_color(p.line);
+        let tabs = div()
+            .id("tabs")
+            .role(Role::TabList)
+            .aria_label(w.side)
+            .flex()
             .flex_shrink_0()
-            .p(u(8.0))
-            .gap(u(4.0))
+            .h(u(38.0))
+            .pt(u(6.0))
+            .bg(p.title)
+            .child(end())
             .child(self.tab("tab-pages", Tab::Pages, w.thumbnails, p, cx))
             .child(self.tab("tab-index", Tab::Index, w.index, p, cx))
-            .child(self.tab("tab-notes", Tab::Notes, w.notes, p, cx));
+            .child(self.tab("tab-notes", Tab::Notes, w.notes, p, cx))
+            .child(end());
         Some(
             v_flex()
                 .w(u(WIDTH))
@@ -149,7 +158,14 @@ impl Velina {
                 .when(floating, |s| s.absolute().top_0().left_0().shadow_lg().occlude())
                 .when(indexed, |s| s.child(tabs))
                 .when(!indexed, |s| s.pt(u(8.0)))
-                .child(div().flex_1().min_h_0().w_full().child(body))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .w_full()
+                        .when(indexed, |s| s.pt(u(6.0)))
+                        .child(body),
+                )
                 .into_any_element(),
         )
     }
@@ -166,17 +182,27 @@ impl Velina {
         let app = cx.entity().downgrade();
         press(
             look::control(id, Role::Tab, name, true, p)
+                .relative()
                 .flex_1()
-                .h(u(28.0))
+                .min_w_0()
+                .h_full()
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(u(6.0))
+                .rounded_t(u(7.0))
+                .border_color(p.line)
                 .aria_selected(on)
-                .when(on, |s| s.bg(p.dim).border_1().border_color(p.accent))
-                .when(!on, |s| s.hover(move |s| s.bg(p.hover)))
+                .when(on, |s| {
+                    let mark = div().absolute().top_0().left(u(10.0)).right(u(10.0)).h(px(2.0));
+                    s.bg(p.panel)
+                        .border_t_1()
+                        .border_l_1()
+                        .border_r_1()
+                        .child(mark.rounded_full().bg(p.accent))
+                })
+                .when(!on, |s| s.border_b_1().hover(move |s| s.bg(p.hover)))
                 .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-                .child(text(name, 13.0, if on { p.accent } else { p.text })),
+                .child(text(name, 12.5, if on { p.accent } else { p.muted }).whitespace_nowrap()),
             true,
             None,
             move |_, _, cx| {

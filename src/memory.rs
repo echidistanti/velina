@@ -20,6 +20,8 @@ pub struct Settings {
     pub text: u32,
     /// The name the notes are signed with, if the reader wrote one.
     pub author: String,
+    /// The picture last put on a page: most often a signature, wanted again.
+    pub picture: Option<PathBuf>,
 }
 
 impl Default for Settings {
@@ -28,6 +30,7 @@ impl Default for Settings {
             tone: Tone::Paper,
             text: 100,
             author: String::new(),
+            picture: None,
         }
     }
 }

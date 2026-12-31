@@ -125,6 +125,13 @@ pub struct Words {
     pub name_item: &'static str,
     pub name_title: &'static str,
     pub name_more: &'static str,
+    pub pen_picture: &'static str,
+    pub picture_hint: &'static str,
+    pub picture_other: &'static str,
+    pub picture_failed: &'static str,
+    pub picture_told: &'static str,
+    pub kind_picture: &'static str,
+    pub picture_delete: &'static str,
     pub colours: [&'static str; 5],
 }
 
@@ -251,6 +258,13 @@ const IT: Words = Words {
     name_item: "Il tuo nome nelle note…",
     name_title: "Il tuo nome nelle note",
     name_more: "Resta scritto nel PDF, accanto a ogni nota. Vuoto, le note restano senza nome.",
+    pen_picture: "Immagine o firma (I)",
+    picture_hint: "Premi dove va l’immagine",
+    picture_other: "Altra immagine…",
+    picture_failed: "Non riesco a leggere questa immagine",
+    picture_told: "Trascinala per spostarla, un angolo per la misura",
+    kind_picture: "Immagine",
+    picture_delete: "Elimina l’immagine",
     colours: ["Giallo", "Verde", "Blu", "Rosa", "Arancione"],
 };
 
@@ -377,6 +391,13 @@ const EN: Words = Words {
     name_item: "Your name on the notes…",
     name_title: "Your name on the notes",
     name_more: "It is written in the PDF, with each note. Left empty, the notes have no name.",
+    pen_picture: "Picture or signature (I)",
+    picture_hint: "Press where the picture goes",
+    picture_other: "Another picture…",
+    picture_failed: "This picture cannot be read",
+    picture_told: "Drag it to move it, a corner to size it",
+    kind_picture: "Picture",
+    picture_delete: "Delete the picture",
     colours: ["Yellow", "Green", "Blue", "Pink", "Orange"],
 };
 

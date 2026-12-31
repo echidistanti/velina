@@ -2,13 +2,17 @@
 //! the places here are in points from the top left corner of the page, as its text has them.
 
 use crate::draft::Draft;
+use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader};
 use pdfcraft_annot::{self as annot, AnnotError, Markup, Meta, NewAnnotation, NoteIcon, Shape, Style, StyleChange};
 use pdfcraft_annot::{Summary, appearance};
-use pdfcraft_cos::{Dict, Document as Cos, Object, PdfString, pdf_date};
+use pdfcraft_cos::{Dict, Document as Cos, Object, PdfString, Stream, pdf_date};
 use pdfcraft_render::{PageInfo, PageText};
 use std::collections::HashMap;
+use std::fmt::Display;
+use std::io::Cursor;
 use std::ops::Range;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -46,6 +50,8 @@ pub enum Kind {
     /// Written on the page.
     Words,
     Drawing,
+    /// Put on the page, as a signature in a PNG; or a stamp of another program.
+    Picture,
     /// Made by another program: read, but not made here.
     Other,
 }
@@ -95,6 +101,94 @@ pub struct Note {
     pub locked: bool,
 }
 
+/// A picture is not kept bigger than this on either side: more would only weigh on the file.
+const SHARPEST: u32 = 2000;
+
+/// A picture ready to be put in a file.
+pub struct Picture {
+    pub wide: u32,
+    pub high: u32,
+    colours: Vec<u8>,
+    /// Whether the colours are a JPEG, and not one after the other.
+    jpeg: bool,
+    /// How much each point covers what is under it, if any lets something through.
+    cover: Option<Vec<u8>>,
+}
+
+impl Picture {
+    /// Slow with a big one: not for the thread of the window.
+    pub fn open(path: &Path) -> Result<Self, String> {
+        fn said(why: impl Display) -> String {
+            why.to_string()
+        }
+        let bytes = std::fs::read(path).map_err(said)?;
+        let reader = ImageReader::new(Cursor::new(bytes))
+            .with_guessed_format()
+            .map_err(said)?;
+        let photo = reader.format() == Some(ImageFormat::Jpeg);
+        let mut decoder = reader.into_decoder().map_err(said)?;
+        // A camera held on its side writes that down, and turns nothing.
+        let way = decoder.orientation().map_err(said)?;
+        let mut picture = DynamicImage::from_decoder(decoder).map_err(said)?;
+        picture.apply_orientation(way);
+        if picture.width().max(picture.height()) > SHARPEST {
+            picture = picture.resize(SHARPEST, SHARPEST, image::imageops::FilterType::Lanczos3);
+        }
+        let (wide, high) = (picture.width(), picture.height());
+        if wide == 0 || high == 0 {
+            return Err("an empty picture".into());
+        }
+        if photo {
+            let mut colours = Vec::new();
+            image::codecs::jpeg::JpegEncoder::new_with_quality(&mut colours, 92)
+                .encode_image(&picture.to_rgb8())
+                .map_err(said)?;
+            return Ok(Self {
+                wide,
+                high,
+                colours,
+                jpeg: true,
+                cover: None,
+            });
+        }
+        let all = picture.to_rgba8();
+        let cover: Vec<u8> = all.pixels().map(|p| p.0[3]).collect();
+        Ok(Self {
+            wide,
+            high,
+            colours: all.pixels().flat_map(|p| [p.0[0], p.0[1], p.0[2]]).collect(),
+            jpeg: false,
+            cover: cover.iter().any(|&a| a < 255).then_some(cover),
+        })
+    }
+
+    /// Writes it in the file, and says under what number.
+    fn put(&self, cos: &mut Cos) -> pdfcraft_cos::ObjRef {
+        let about = |colours: &str| {
+            let mut dict = Dict::new();
+            dict.set(b"Type".to_vec(), Object::name("XObject"));
+            dict.set(b"Subtype".to_vec(), Object::name("Image"));
+            dict.set(b"Width".to_vec(), Object::Int(i64::from(self.wide)));
+            dict.set(b"Height".to_vec(), Object::Int(i64::from(self.high)));
+            dict.set(b"BitsPerComponent".to_vec(), Object::Int(8));
+            dict.set(b"ColorSpace".to_vec(), Object::name(colours));
+            dict
+        };
+        let mut dict = about("DeviceRGB");
+        if let Some(cover) = &self.cover {
+            let mask = cos.add(Object::Stream(Stream::flate(about("DeviceGray"), cover)));
+            dict.set(b"SMask".to_vec(), Object::Ref(mask));
+        }
+        let stream = if self.jpeg {
+            dict.set(b"Filter".to_vec(), Object::name("DCTDecode"));
+            Stream::from_raw(dict, self.colours.clone())
+        } else {
+            Stream::flate(dict, &self.colours)
+        };
+        cos.add(Object::Stream(stream))
+    }
+}
+
 /// A note to be made.
 pub enum New {
     Mark(Kind, Vec<Quad>),
@@ -121,6 +215,13 @@ fn around(points: &[f32], sheet: &PageInfo) -> Rect {
         rect = [rect[0].min(x), rect[1].min(y), rect[2].max(x), rect[3].max(y)];
     }
     rect
+}
+
+/// A part of a page in the units of the file.
+fn user_rect([x0, y0, x1, y1]: Rect, sheet: &PageInfo) -> [f64; 4] {
+    let user = |x: f32, y: f32| sheet.view_to_user_f64(f64::from(x), f64::from(y));
+    let ([ax, ay], [bx, by]) = (user(x0, y0), user(x1, y1));
+    [ax.min(bx), ay.min(by), ax.max(bx), ay.max(by)]
 }
 
 /// How long a point of the page is in the units of the file: not one in some very big drawings.
@@ -158,6 +259,7 @@ pub fn list(cos: &Cos, sheets: &[PageInfo]) -> Vec<Note> {
                     "Text" => Kind::Comment,
                     "FreeText" => Kind::Words,
                     "Ink" => Kind::Drawing,
+                    "Stamp" => Kind::Picture,
                     _ => Kind::Other,
                 },
                 rect: place(s, sheet),
@@ -286,7 +388,9 @@ pub fn markdown(
 ) -> String {
     let mut out = format!("# {}\n", title.trim());
     let mut last = None;
-    for note in notes {
+    // A signature is no note to write from.
+    let said = |note: &&Note| note.kind != Kind::Picture || !note.words.trim().is_empty();
+    for note in notes.iter().filter(said) {
         if last.replace(note.page) != Some(note.page) {
             let number = (note.page + 1).to_string();
             let label = sheets.get(note.page).map_or("", |sheet| sheet.label.trim());
@@ -407,12 +511,11 @@ impl Draft {
             }
             New::Words([x, y], wide) => {
                 let (w, h) = boxed(words, f64::from(LETTERS), f64::from(wide));
-                let ([ax, ay], [bx, by]) = (user([x, y]), user([x + w as f32, y + h as f32]));
                 style.width = 0.0;
                 (
                     Kind::Words,
                     Shape::TextBox {
-                        rect: [ax.min(bx), ay.min(by), ax.max(bx), ay.max(by)],
+                        rect: user_rect([x, y, x + w as f32, y + h as f32], &sheet),
                         font_size: f64::from(LETTERS) * unit,
                     },
                 )
@@ -441,6 +544,40 @@ impl Draft {
             author: author.to_owned(),
         };
         self.change(|cos, meta| annot::add_annotation(cos, &new, meta))
+    }
+
+    /// Puts a picture on a page, upright as the page is seen.
+    pub fn stamp(&mut self, page: usize, picture: &Picture, rect: Rect, author: &str) -> Result<usize, String> {
+        let Some(sheet) = self.sheets.get(page).cloned() else {
+            return Err("no such page".into());
+        };
+        self.change(|cos, meta| {
+            let shape = Shape::CustomStamp {
+                rect: user_rect(rect, &sheet),
+                // Under this name the engine keeps it upright on a page that lies on its side.
+                name: "Signature".into(),
+                picture: picture.put(cos),
+                image: true,
+                size: (f64::from(picture.wide), f64::from(picture.high)),
+                line: None,
+            };
+            let new = NewAnnotation {
+                page,
+                shape,
+                style: Style::default(),
+                contents: String::new(),
+                author: author.to_owned(),
+            };
+            annot::add_annotation(cos, &new, meta)
+        })
+    }
+
+    /// Moves a picture, or makes it bigger or smaller.
+    pub fn reshape(&mut self, page: usize, index: usize, rect: Rect) -> Result<(), String> {
+        let Some(sheet) = self.sheets.get(page).cloned() else {
+            return Err("no such page".into());
+        };
+        self.change(|cos, meta| annot::set_rect(cos, page, index, user_rect(rect, &sheet), meta))
     }
 
     pub fn reword(&mut self, page: usize, index: usize, words: &str) -> Result<(), String> {
@@ -687,6 +824,43 @@ mod tests {
         };
         let gone = copy.save_over(Path::new("/nowhere/gone.pdf"), None);
         assert!(matches!(gone, Err(Unsaved::Failed(_))));
+    }
+
+    #[test]
+    fn a_picture_goes_on_the_page_and_lets_it_through() {
+        let home = tempfile::tempdir().expect("a folder");
+        let mine = home.path().join("mine.png");
+        // Black on the left, and nothing on the right.
+        let half = image::RgbaImage::from_fn(40, 20, |x, _| image::Rgba([0, 0, 0, if x < 20 { 255 } else { 0 }]));
+        half.save(&mine).expect("written");
+        let picture = Picture::open(&mine).expect("it is a picture");
+        assert!(picture.cover.is_some() && (picture.wide, picture.high) == (40, 20));
+        assert!(Picture::open(&file("sample.pdf")).is_err());
+        let path = file("noted.pdf");
+        for page in [0, 1] {
+            let mut draft = read(&path);
+            let at = draft
+                .stamp(page, &picture, [100.0, 400.0, 180.0, 440.0], "")
+                .expect("it is put there");
+            draft.reshape(page, at, [200.0, 500.0, 360.0, 580.0]).expect("it moves");
+            let after = saved(&draft, &path);
+            let note = after
+                .notes
+                .iter()
+                .find(|n| n.kind == Kind::Picture)
+                .expect("it is there");
+            assert!(close(note.rect, [200.0, 500.0, 360.0, 580.0]), "{note:?}");
+            // On both pages it is black on the left as they are seen, one of them on its side.
+            let bytes = pdfcraft_cos::write_incremental(&draft.cos, &Default::default()).expect("written");
+            let mut renderer = PageRenderer::new(Arc::new(bytes), RenderConfig::default());
+            let out = renderer.render(RenderRequest {
+                page,
+                scale: 1.0,
+                ..Default::default()
+            });
+            let light = |x: usize, y: usize| out.rgba[(y * out.width as usize + x) * 4];
+            assert!(light(220, 540) < 40 && light(340, 540) > 215, "page {page}");
+        }
     }
 
     #[test]

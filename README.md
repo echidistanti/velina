@@ -40,13 +40,15 @@ Written in Rust. <i>Velina</i> is Italian for tissue paper: so thin that you see
     <td align="center" width="25%"><h3>3</h3>formats<br><sub>PDF, CBZ and CBR</sub></td>
     <td align="center" width="25%"><h3>3</h3>lights for the page<br><sub>normal, sepia and night</sub></td>
     <td align="center" width="25%"><h3>1</h3>key for the page alone<br><sub>F5, for a presentation</sub></td>
-    <td align="center" width="25%"><h3>7</h3>tools for your notes<br><sub>and they stay in the PDF</sub></td>
+    <td align="center" width="25%"><h3>8</h3>tools for your notes<br><sub>and they stay in the PDF</sub></td>
   </tr>
 </table>
 
 ## Notes that stay in the PDF
 
 Select some text and pick a colour: it is highlighted. Underline, strike out, leave a comment, write on the page, draw by hand, and take it back with the eraser or with <kbd>Ctrl</kbd>+<kbd>Z</kbd>. <kbd>Ctrl</kbd>+<kbd>S</kbd> writes it all in the file, as any other PDF program reads it.
+
+The same bar puts a picture on the page, such as your signature in a PNG with a transparent ground: press where it goes, drag it, size it by a corner. Velina remembers it for the next time. It is the picture of a signature, and not a digital one.
 
 The notes are listed in the column on the left, one press away from their page, and *Export the notes* puts them in a Markdown file: page by page, the phrases you marked and what you said of them.
 
@@ -80,7 +82,7 @@ Only your notes go in the file you open, and only when you press <kbd>Ctrl</kbd>
 
 Notes carry no name unless you give one, in the menu. Where the author of a PDF does not allow comments, Velina says so and leaves it alone. Links that would open a file of the computer or start a program do nothing.
 
-What it does not do: change the text or the pages, sign, print (printing is next). In forms it does not run JavaScript, so sums and formats made with the usual functions work and scripts of the author's own do not. Forms made for Adobe Reader alone (dynamic XFA) cannot be filled. Filling or turning a signed PDF may make its signature invalid in the copy.
+What it does not do: change the text or the pages, sign digitally, print (printing is next). In forms it does not run JavaScript, so sums and formats made with the usual functions work and scripts of the author's own do not. Forms made for Adobe Reader alone (dynamic XFA) cannot be filled. Filling or turning a signed PDF may make its signature invalid in the copy.
 
 ## Install
 
@@ -104,7 +106,7 @@ chmod +x Velina-*.AppImage
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd> | Save a copy, noted, filled and turned as it is |
 | <kbd>F6</kbd> | The tools for the notes |
 | <kbd>H</kbd>, <kbd>U</kbd>, <kbd>K</kbd> | Highlight, underline, strike out: the text selected, or what you drag over next |
-| <kbd>N</kbd>, <kbd>T</kbd>, <kbd>D</kbd>, <kbd>E</kbd> | Comment, write on the page, draw, erase; <kbd>Esc</kbd> puts the tool down |
+| <kbd>N</kbd>, <kbd>T</kbd>, <kbd>D</kbd>, <kbd>E</kbd>, <kbd>I</kbd> | Comment, write on the page, draw, erase, put a picture; <kbd>Esc</kbd> puts the tool down |
 | <kbd>Tab</kbd>, <kbd>Enter</kbd> | From one field or link to the next, and into it |
 | <kbd>Ctrl</kbd>+<kbd>Z</kbd>, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> | Undo and redo what was written, in the notes and in a form |
 | <kbd>Space</kbd>, <kbd>Page Down</kbd>, <kbd>Page Up</kbd> | Read on, and back |

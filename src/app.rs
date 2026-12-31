@@ -47,6 +47,8 @@ gpui_kit::actions!(
         PenWords,
         PenDraw,
         PenErase,
+        PenPicture,
+        DeleteNote,
         ExportNotes,
         NameNotes,
         NextField,
@@ -109,6 +111,9 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("t", PenWords, pages),
         KeyBinding::new("d", PenDraw, pages),
         KeyBinding::new("e", PenErase, pages),
+        KeyBinding::new("i", PenPicture, pages),
+        KeyBinding::new("delete", DeleteNote, pages),
+        KeyBinding::new("backspace", DeleteNote, pages),
         // While filling a form. The library has other uses for Tab in a text.
         KeyBinding::new("tab", NextField, Some("Field")),
         KeyBinding::new("shift-tab", PreviousField, Some("Field")),
@@ -1201,6 +1206,8 @@ impl Render for Velina {
             .on_action(cx.listener(|app, _: &PenWords, window, cx| app.take_tool(Tool::Words, window, cx)))
             .on_action(cx.listener(|app, _: &PenDraw, window, cx| app.take_tool(Tool::Draw, window, cx)))
             .on_action(cx.listener(|app, _: &PenErase, window, cx| app.take_tool(Tool::Erase, window, cx)))
+            .on_action(cx.listener(|app, _: &PenPicture, window, cx| app.take_tool(Tool::Picture, window, cx)))
+            .on_action(cx.listener(|app, _: &DeleteNote, window, cx| app.delete_picked(window, cx)))
             .on_action(cx.listener(|app, _: &ExportNotes, window, cx| app.export_notes(window, cx)))
             .on_action(cx.listener(|app, _: &NameNotes, window, cx| app.ask_name(window, cx)))
             .on_action(cx.listener(|app, _: &NextField, window, cx| app.step_field(true, window, cx)))
