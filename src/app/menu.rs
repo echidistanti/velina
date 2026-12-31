@@ -33,10 +33,10 @@ fn file_name(path: &Path) -> SharedString {
 
 /// Changes the settings in every window, and writes them down.
 pub(super) fn set(change: impl FnOnce(&mut Settings), cx: &mut App) {
-    let settings = memory::change_settings(change).unwrap_or_else(|(settings, e)| {
+    let (settings, trouble) = memory::change_settings(change);
+    if let Some(e) = trouble {
         eprintln!("Velina: cannot remember the settings: {e}");
-        settings
-    });
+    }
     look::apply(look::system_dark(cx), settings.text as f32 / 100.0, cx);
     cx.set_global(settings);
     cx.refresh_windows();

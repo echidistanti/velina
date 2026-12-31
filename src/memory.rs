@@ -64,11 +64,11 @@ pub fn settings() -> Settings {
 
 /// Changes the settings as they are on the disk now: another Velina may have changed others since. Where they cannot be
 /// written, they come back with the reason.
-pub fn change_settings(change: impl FnOnce(&mut Settings)) -> Result<Settings, (Settings, std::io::Error)> {
+pub fn change_settings(change: impl FnOnce(&mut Settings)) -> (Settings, Option<std::io::Error>) {
     let Some(folder) = folder() else {
         let mut settings = Settings::default();
         change(&mut settings);
-        return Ok(settings);
+        return (settings, None);
     };
     let _alone = alone(&folder);
     let mut settings = settings_in(&folder);
@@ -76,10 +76,7 @@ pub fn change_settings(change: impl FnOnce(&mut Settings)) -> Result<Settings, (
     let written = serde_json::to_vec(&settings)
         .map_err(std::io::Error::from)
         .and_then(|bytes| write(&folder, "settings", &bytes));
-    match written {
-        Ok(()) => Ok(settings),
-        Err(e) => Err((settings, e)),
-    }
+    (settings, written.err())
 }
 
 /// Keeps the other Velinas from writing until it is dropped: each file opened from the desktop is a program of its own.
