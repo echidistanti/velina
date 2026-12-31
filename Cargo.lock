@@ -1590,7 +1590,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3469,7 +3469,7 @@ dependencies = [
  "js-sys",
  "log",
  "wasm-bindgen",
- "windows-core 0.57.0",
+ "windows-core 0.61.2",
 ]
 
 [[package]]
@@ -5165,6 +5165,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "pdfcraft-annot"
+version = "0.24.0"
+source = "git+https://github.com/storytold/pdfcraft?rev=58b865115e42fe941dddc5390461ee21bd1e87f5#58b865115e42fe941dddc5390461ee21bd1e87f5"
+dependencies = [
+ "pdfcraft-cos",
+ "pdfcraft-fonts",
+ "pdfcraft-geom",
+ "pdfcraft-model",
+ "thiserror 2.0.24",
+]
+
+[[package]]
 name = "pdfcraft-content"
 version = "0.24.0"
 source = "git+https://github.com/storytold/pdfcraft?rev=58b865115e42fe941dddc5390461ee21bd1e87f5#58b865115e42fe941dddc5390461ee21bd1e87f5"
@@ -5662,7 +5674,7 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -7016,7 +7028,7 @@ dependencies = [
  "getrandom 0.4.4",
  "once_cell",
  "rustix",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -7615,13 +7627,14 @@ dependencies = [
 
 [[package]]
 name = "velina"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "async-channel",
  "dirs 7.0.0",
  "fast_image_resize",
  "gpui-kit",
  "image",
+ "pdfcraft-annot",
  "pdfcraft-cos",
  "pdfcraft-forms",
  "pdfcraft-model",

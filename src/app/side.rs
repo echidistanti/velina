@@ -28,6 +28,7 @@ const KEPT: usize = 40;
 pub enum Tab {
     Pages,
     Index,
+    Notes,
 }
 
 enum Small {
@@ -128,13 +129,15 @@ impl Velina {
         let body = match tab {
             Tab::Pages => self.pages_list(cx),
             Tab::Index => self.index_list(p, cx),
+            Tab::Notes => self.notes_list(p, cx),
         };
         let tabs = h_flex()
             .flex_shrink_0()
             .p(u(8.0))
             .gap(u(4.0))
             .child(self.tab("tab-pages", Tab::Pages, w.thumbnails, p, cx))
-            .child(self.tab("tab-index", Tab::Index, w.index, p, cx));
+            .child(self.tab("tab-index", Tab::Index, w.index, p, cx))
+            .child(self.tab("tab-notes", Tab::Notes, w.notes, p, cx));
         Some(
             v_flex()
                 .w(u(WIDTH))
@@ -152,7 +155,7 @@ impl Velina {
     }
 
     /// After a choice, where the column hides the pages it goes away.
-    fn done_with_side(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn done_with_side(&mut self, cx: &mut Context<Self>) {
         if self.floating {
             self.show_side(None, cx);
         }

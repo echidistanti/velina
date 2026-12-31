@@ -5,6 +5,7 @@ use crate::document::{Document, Want};
 use crate::i18n::words;
 use crate::letters::Letters;
 use crate::look::{self, Pal, icon, text, u};
+use crate::notes::{self, Quad};
 use crate::selection::{At, Selection, number, step};
 use gpui_kit::component::h_flex;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -127,6 +128,29 @@ impl Reading {
 }
 
 impl Velina {
+    /// The text of a page, asked for if it is not there yet.
+    pub(super) fn text_for(&mut self, page: usize) -> Option<Arc<PageText>> {
+        if !self.reading.has(page) {
+            self.reading.want(page);
+        }
+        self.reading.text(page)
+    }
+
+    /// The lines of the text selected, page by page.
+    pub(super) fn chosen(&self) -> Vec<(usize, Vec<Quad>)> {
+        let Some(selection) = self.reading.selection else {
+            return Vec::new();
+        };
+        (selection.from.0..=selection.to.0)
+            .filter_map(|page| {
+                let text = self.reading.text(page)?;
+                let letters = selection.on_page(page, text.glyphs.len())?;
+                Some((page, notes::quads(&text, letters)))
+            })
+            .filter(|(_, lines)| !lines.is_empty())
+            .collect()
+    }
+
     /// Starts reading the text of the file just opened.
     pub(super) fn read_text(&mut self, doc: &Document, turn: u64, cx: &mut Context<Self>) {
         let Some((wants, texts)) = doc.read_text() else {
@@ -255,7 +279,7 @@ impl Velina {
 
     /// Escape: leaves the field being filled, or the presentation, or the search, or full screen, or lets the selection go.
     pub(super) fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.dismiss_form(window, cx) || self.dismiss_link(window, cx) {
+        if self.dismiss_note(window, cx) || self.dismiss_form(window, cx) || self.dismiss_link(window, cx) {
             return;
         }
         if self.presenting.is_some() {
@@ -387,6 +411,12 @@ impl Velina {
 
     /// The page and letter under a point of the window: the nearest letter of the nearest page on screen.
     fn letter_at(&self, at: Point<Pixels>) -> Option<At> {
+        let (page, [x, y]) = self.point_at(at)?;
+        Some((page, self.reading.texts.get(&page)?.nearest(x, y)?))
+    }
+
+    /// The nearest page on screen to a point of the window, and where on it that is, even past its edges.
+    pub(super) fn point_at(&self, at: Point<Pixels>) -> Option<(usize, [f32; 2])> {
         let State::Open(doc) = &self.state else {
             return None;
         };
@@ -404,8 +434,7 @@ impl Velina {
         let scale = f32::from(bounds.size.width) / doc.pages.get(page)?.0;
         let x = f32::from(at.x - bounds.left()) / scale;
         let y = f32::from(at.y - bounds.top()) / scale;
-        let (x, y) = doc.unseen(page, (x, y));
-        Some((page, self.reading.texts.get(&page)?.nearest(x, y)?))
+        Some((page, doc.unseen(page, (x, y)).into()))
     }
 
     /// Hears the wheel and the mouse over the pages, before the list does.
@@ -444,13 +473,14 @@ impl Velina {
                     }
                 });
                 let up = app.clone();
-                window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+                window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
                     if phase == DispatchPhase::Bubble && event.button == MouseButton::Left {
                         let _ = up.update(cx, |app, cx| {
                             app.reading.anchor = None;
                             if app.held.take().is_some() {
                                 cx.notify();
                             }
+                            app.released_note(window, cx);
                         });
                     }
                 });
@@ -475,7 +505,7 @@ impl Velina {
             self.show_side(None, cx);
             return;
         }
-        if self.press_form(event.position, window, cx) {
+        if self.press_note(event.position, window, cx) || self.press_form(event.position, window, cx) {
             return;
         }
         // So that Ctrl+C copies from the pages, not from the field to find.
@@ -502,6 +532,9 @@ impl Velina {
     fn dragged(&mut self, to: Point<Pixels>, view: Bounds<Pixels>, cx: &mut Context<Self>) {
         if self.held.is_some() {
             self.pull(to, view, cx);
+            return;
+        }
+        if self.drag_note(to, cx) {
             return;
         }
         let Some(anchor) = self.reading.anchor else {

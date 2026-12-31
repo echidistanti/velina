@@ -120,6 +120,10 @@ impl Velina {
         let State::Open(doc) = &self.state else {
             return Vec::new();
         };
+        // Under a tool, a page is only paper.
+        if self.noting.tool().is_some() {
+            return Vec::new();
+        }
         let p = pal(cx);
         let first = doc.links.partition_point(|link| link.page < page);
         let here = doc.links[first..].iter().take_while(|link| link.page == page);

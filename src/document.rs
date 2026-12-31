@@ -1,8 +1,9 @@
 //! An open file, a PDF or a comic: the sizes of its pages, and a thread of its own that draws them.
 
 use crate::comic::{Comic, Shelf, TALLEST};
-use crate::forms::{Barred, Copy, Form, Paper, Refusal};
+use crate::draft::{Barred, Copy, Draft, Paper, Refusal, Stamp, stamp};
 use crate::links::{self, Link};
+use crate::notes::Note;
 use crate::outline::{self, Entry};
 use crate::tone::Tone;
 use crate::turn::Turn;
@@ -10,7 +11,7 @@ use gpui_kit::RenderImage;
 use image::{Frame, RgbaImage};
 use pdfcraft_forms::FieldValue;
 use pdfcraft_render::{OpenError, PageRenderer, PageText, RenderConfig, RenderRequest, RequestKind, inspect};
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
@@ -177,8 +178,12 @@ pub struct Document {
     pub outline: Vec<Entry>,
     /// In the order of the pages.
     pub links: Vec<Link>,
-    /// The form, if there is one to fill, or why it cannot be.
-    pub form: Result<Option<Form>, Barred>,
+    /// What is written on it here. None for a comic.
+    pub draft: Option<Draft>,
+    /// Why the form cannot be filled, if so.
+    pub barred: Option<Barred>,
+    /// How the file was when it was read.
+    pub stamp: Stamp,
     turn: Turn,
     path: PathBuf,
     asks: mpsc::Sender<Ask>,
@@ -200,13 +205,14 @@ impl Drop for Document {
 impl Document {
     /// Reads the file and starts its thread. Slow on big files: not for the thread of the window.
     pub fn open(path: &Path, password: Option<&str>, drawn: async_channel::Sender<Drawn>) -> Result<Self, OpenError> {
-        let (source, pages, outline, links, form) = match Comic::open(path).map_err(OpenError::Invalid)? {
+        let stamp = stamp(path);
+        let (source, pages, outline, links, (draft, barred)) = match Comic::open(path).map_err(OpenError::Invalid)? {
             Some(comic) => {
                 let comic = Arc::new(comic);
                 // The other pages are taken to be as big as the first, until they are measured.
                 let first = first_size(&comic).map_or((600.0, 900.0), points);
                 let pages = vec![first; comic.count()];
-                (Source::Comic(comic), pages, Vec::new(), Vec::new(), Ok(None))
+                (Source::Comic(comic), pages, Vec::new(), Vec::new(), (None, None))
             }
             None => {
                 let bytes = Arc::new(std::fs::read(path).map_err(|e| OpenError::Invalid(e.to_string()))?);
@@ -223,9 +229,9 @@ impl Document {
                 let sizes = Arc::new(pages.clone());
                 let outline = outline::flat(&info.outline, &info.pages);
                 let links = links::read(&info);
-                let form = Form::open(&bytes, password, &info);
-                let paper = Arc::new(Paper::new(bytes, form.as_ref().ok().and_then(Option::as_ref)));
-                (Source::Pdf { paper, config, sizes }, pages, outline, links, form)
+                let draft = Draft::open(&bytes, password, &info);
+                let paper = Arc::new(Paper::new(bytes, draft.0.as_ref()));
+                (Source::Pdf { paper, config, sizes }, pages, outline, links, draft)
             }
         };
         if pages.is_empty() {
@@ -292,7 +298,9 @@ impl Document {
             pages,
             outline,
             links,
-            form,
+            draft,
+            barred,
+            stamp,
             turn: Turn::default(),
             path: path.to_owned(),
             asks,
@@ -302,27 +310,47 @@ impl Document {
         })
     }
 
-    pub fn form(&self) -> Option<&Form> {
-        self.form.as_ref().ok()?.as_ref()
+    /// The form, if there is one to fill.
+    pub fn form(&self) -> Option<&Draft> {
+        self.draft.as_ref().filter(|draft| !draft.spots.is_empty())
+    }
+
+    pub fn notes(&self) -> &[Note] {
+        self.draft.as_ref().map_or(&[], |draft| &draft.notes)
     }
 
     /// Writes in a field, and says which pages are to be drawn again.
     pub fn fill(&mut self, spot: usize, value: &FieldValue) -> Result<Vec<usize>, Refusal> {
-        let (Ok(Some(form)), Source::Pdf { paper, .. }) = (&mut self.form, &self.source) else {
+        let (Some(draft), Source::Pdf { paper, .. }) = (&mut self.draft, &self.source) else {
             return Err(Refusal::Other);
         };
-        let pages = form.set(spot, value)?;
-        paper.change(form);
+        let pages = draft.set(spot, value)?;
+        paper.change(draft);
         Ok(pages)
     }
 
-    /// Puts back a form as it was, and gives the one there is.
-    pub fn refill(&mut self, before: Form) -> Option<Form> {
-        let (Ok(Some(form)), Source::Pdf { paper, .. }) = (&mut self.form, &self.source) else {
+    /// Puts another draft in the place of the one there is, and gives that back.
+    pub fn redraft(&mut self, other: Draft) -> Option<Draft> {
+        let (Some(draft), Source::Pdf { paper, .. }) = (&mut self.draft, &self.source) else {
             return None;
         };
-        paper.change(&before);
-        Some(std::mem::replace(form, before))
+        paper.change(&other);
+        Some(std::mem::replace(draft, other))
+    }
+
+    /// The text of some pages, for who can wait: not for the thread of the window.
+    pub fn texts(&self, pages: Vec<usize>) -> impl FnOnce() -> HashMap<usize, Arc<PageText>> + Send + use<> {
+        let source = self.source.clone();
+        move || {
+            let Source::Pdf { paper, config, .. } = source else {
+                return HashMap::new();
+            };
+            let mut renderer = PageRenderer::new(paper.latest().1, config);
+            pages
+                .into_iter()
+                .map(|page| (page, text(&mut renderer, page)))
+                .collect()
+        }
     }
 
     /// The document as it is now, to be written elsewhere. A comic is not.
@@ -331,7 +359,7 @@ impl Document {
             return None;
         };
         Some(Copy {
-            form: self.form().cloned(),
+            draft: self.draft.clone(),
             paper: paper.clone(),
             password: config.password.clone(),
             pages: self.pages.len(),
@@ -356,6 +384,12 @@ impl Document {
     pub fn seen(&self, page: usize, rect: [f32; 4]) -> [f32; 4] {
         let size = self.pages.get(page).copied().unwrap_or_default();
         self.turn.rect(rect, self.turn.size(size))
+    }
+
+    /// Where a point of a page is seen, now that it is turned.
+    pub fn seen_point(&self, page: usize, [x, y]: [f32; 2]) -> [f32; 2] {
+        let size = self.pages.get(page).copied().unwrap_or_default();
+        self.turn.point((x, y), self.turn.size(size)).into()
     }
 
     /// The point of the page itself, as its text knows it, that is seen here.
@@ -523,17 +557,21 @@ fn read(
             _ => continue,
         }
         let renderer = renderer.get_or_insert_with(|| PageRenderer::new(paper.latest().1, config.clone()));
-        let answer = renderer.render(RenderRequest {
-            page,
-            kind: RequestKind::Text,
-            scale: 1.0,
-            ..Default::default()
-        });
-        // A page that cannot be read counts as one without text.
-        if out.send_blocking((page, answer.text.unwrap_or_default())).is_err() {
+        if out.send_blocking((page, text(renderer, page))).is_err() {
             return;
         }
     }
+}
+
+fn text(renderer: &mut PageRenderer, page: usize) -> Arc<PageText> {
+    let answer = renderer.render(RenderRequest {
+        page,
+        kind: RequestKind::Text,
+        scale: 1.0,
+        ..Default::default()
+    });
+    // A page that cannot be read counts as one without text.
+    answer.text.unwrap_or_default()
 }
 
 fn take(want: Want, now: &mut Vec<usize>, sweep: &mut Option<usize>) {

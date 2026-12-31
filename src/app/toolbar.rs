@@ -158,6 +158,19 @@ impl Velina {
                 .child(div().w(u(6.0)).flex_shrink_0())
         })
         .children(self.save_button(wide >= px(1000.0), p, cx))
+        // In a narrow window it is in the menu, and has its key.
+        .when(doc.has_text() && wide >= px(700.0), |row| {
+            row.child(self.tool(
+                "pens",
+                "pencil",
+                w.pens,
+                Some(self.noting.open()),
+                p,
+                cx,
+                |app, window, cx| app.toggle_pens(window, cx),
+            ))
+            .child(line())
+        })
         .when(doc.has_text(), |row| row.child(self.find_box(wide >= px(660.0), p, cx)))
         .child(self.more(p, cx))
         .into_any_element()

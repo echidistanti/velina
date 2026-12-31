@@ -12,12 +12,14 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// What holds for every file.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     pub tone: Tone,
     /// The size of the text of the window, in hundredths.
     pub text: u32,
+    /// The name the notes are signed with, if the reader wrote one.
+    pub author: String,
 }
 
 impl Default for Settings {
@@ -25,6 +27,7 @@ impl Default for Settings {
         Self {
             tone: Tone::Paper,
             text: 100,
+            author: String::new(),
         }
     }
 }
@@ -46,11 +49,13 @@ pub fn change_settings(change: impl FnOnce(&mut Settings)) -> Result<Settings, (
     let _alone = alone(&folder);
     let mut settings = settings_in(&folder);
     change(&mut settings);
-    serde_json::to_vec(&settings)
+    let written = serde_json::to_vec(&settings)
         .map_err(std::io::Error::from)
-        .and_then(|bytes| write(&folder, "settings", &bytes))
-        .map(|()| settings)
-        .map_err(|e| (settings, e))
+        .and_then(|bytes| write(&folder, "settings", &bytes));
+    match written {
+        Ok(()) => Ok(settings),
+        Err(e) => Err((settings, e)),
+    }
 }
 
 /// Keeps the other Velinas from writing until it is dropped: each file opened from the desktop is a program of its own.

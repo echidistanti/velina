@@ -1,0 +1,172 @@
+%PDF-1.3
+%‚„œ”
+1 0 obj
+<<
+/Producer (pypdf)
+>>
+endobj
+2 0 obj
+<<
+/Type /Pages
+/Count 2
+/Kids [ 4 0 R 6 0 R ]
+>>
+endobj
+3 0 obj
+<<
+/Type /Catalog
+/Pages 2 0 R
+/PageLabels <<
+/Nums [ 0 <<
+/S /r
+/St 4
+>> ]
+>>
+>>
+endobj
+4 0 obj
+<<
+/Type /Page
+/Resources <<
+/Font <<
+/F1 <<
+/Type /Font
+/Subtype /Type1
+/BaseFont /Helvetica
+>>
+>>
+>>
+/MediaBox [ 0.0 0.0 595 842 ]
+/Parent 2 0 R
+/Contents 5 0 R
+/Annots [ 8 0 R 9 0 R 10 0 R 11 0 R ]
+>>
+endobj
+5 0 obj
+<<
+/Length 68
+>>
+stream
+BT /F1 14 Tf 72 700 Td (Here are some marked words in a line.) Tj ET
+endstream
+endobj
+6 0 obj
+<<
+/Type /Page
+/Resources <<
+/Font <<
+/F1 <<
+/Type /Font
+/Subtype /Type1
+/BaseFont /Helvetica
+>>
+>>
+>>
+/MediaBox [ 0.0 0.0 595 842 ]
+/Parent 2 0 R
+/Contents 7 0 R
+/Rotate 90
+/Annots [ 12 0 R 13 0 R ]
+>>
+endobj
+7 0 obj
+<<
+/Length 75
+>>
+stream
+BT /F1 14 Tf 0 1 -1 0 300 100 Tm (This is read sideways in the file.) Tj ET
+endstream
+endobj
+8 0 obj
+<<
+/Type /Annot
+/P 4 0 R
+/Subtype /Highlight
+/Rect [ 130.35 696 256.38 712 ]
+/QuadPoints [ 130.35 712 256.38 712 130.35 696 256.38 696 ]
+/C [ 1 1 0.0 ]
+/Contents (A remark)
+/T (Someone)
+/NM (h)
+>>
+endobj
+9 0 obj
+<<
+/Type /Annot
+/P 4 0 R
+/Subtype /Text
+/Rect [ 130.35 696 150.35 716 ]
+/Contents (I agree)
+/T (Ann)
+/IRT 8 0 R
+/NM (a)
+>>
+endobj
+10 0 obj
+<<
+/Type /Annot
+/P 4 0 R
+/Subtype /Text
+/Rect [ 130.35 696 150.35 716 ]
+/Contents (Me too)
+/T (Bob)
+/IRT 9 0 R
+/NM (b)
+>>
+endobj
+11 0 obj
+<<
+/Type /Annot
+/P 4 0 R
+/Subtype /Text
+/Rect [ 100 600 120 620 ]
+/Contents (On its own)
+/F 28
+/C [ 1 0.8 0.0 ]
+>>
+endobj
+12 0 obj
+<<
+/Type /Annot
+/P 6 0 R
+/Subtype /Text
+/Rect [ 200 300 220 320 ]
+/Contents (Standing)
+/F 28
+/C [ 1 0.8 0.0 ]
+>>
+endobj
+13 0 obj
+<<
+/Type /Annot
+/P 6 0 R
+/Subtype /Square
+/Rect [ 400 300 450 360 ]
+/C [ 1 0.0 0.0 ]
+>>
+endobj
+xref
+0 14
+0000000000 65535 f 
+0000000015 00000 n 
+0000000054 00000 n 
+0000000119 00000 n 
+0000000216 00000 n 
+0000000435 00000 n 
+0000000553 00000 n 
+0000000771 00000 n 
+0000000896 00000 n 
+0000001108 00000 n 
+0000001246 00000 n 
+0000001384 00000 n 
+0000001515 00000 n 
+0000001644 00000 n 
+trailer
+<<
+/Size 14
+/Root 3 0 R
+/Info 1 0 R
+>>
+startxref
+1748
+%%EOF

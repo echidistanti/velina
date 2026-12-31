@@ -32,8 +32,8 @@ pub(super) fn set(change: impl FnOnce(&mut Settings), cx: &mut App) {
         eprintln!("Velina: cannot remember the settings: {e}");
         settings
     });
-    cx.set_global(settings);
     look::apply(look::system_dark(cx), settings.text as f32 / 100.0, cx);
+    cx.set_global(settings);
     cx.refresh_windows();
 }
 
@@ -51,7 +51,8 @@ impl Velina {
     pub(super) fn more(&self, p: Pal, cx: &mut Context<Self>) -> AnyElement {
         let w = self.words;
         let open = matches!(self.state, State::Open(_));
-        let (savable, form, undo) = (self.may_save(), self.has_form(), self.may_undo());
+        let (savable, unsaved, undo) = (self.may_save(), self.unsaved(cx), self.may_undo());
+        let (tools, noted) = (self.noting.open(), self.has_notes());
         let text_too = matches!(&self.state, State::Open(doc) if doc.has_text());
         let (zoom, spread, side) = (self.zoom, self.spread, self.side.is_some());
         let (past, ahead) = (!self.past.is_empty(), !self.ahead.is_empty());
@@ -67,7 +68,7 @@ impl Velina {
             .flex_shrink_0()
             .child(icon("more", 18.0, p.text))
             .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, window, cx| {
-                let now = *cx.global::<Settings>();
+                let now = cx.global::<Settings>().clone();
                 // As tall as the window has room for under the toolbar.
                 let room = window.viewport_size().height - px(look::SHADOW) - window.rem_size() * 5.5;
                 let menu = menu.action_context(focus.clone()).scrollable(true).max_h(room);
@@ -77,10 +78,16 @@ impl Velina {
                     menu = menu.submenu(w.recents, window, cx, move |menu, _, _| recent(menu, &files, &app));
                 }
                 if savable {
-                    menu = menu.menu(bare(w.form_save), Box::new(SaveAs));
-                }
-                if form {
-                    menu = menu.menu_with_enable(bare(w.undo), Box::new(Undo), undo);
+                    menu = menu
+                        .menu_with_enable(bare(w.save), Box::new(Save), unsaved)
+                        .menu(bare(w.form_save), Box::new(SaveAs))
+                        .menu_with_enable(bare(w.undo), Box::new(Undo), undo)
+                        .submenu(w.notes, window, cx, move |menu, _, _| {
+                            menu.menu_with_check(bare(w.pens), tools, Box::new(Pens))
+                                .menu_with_enable(w.export, Box::new(ExportNotes), noted)
+                                .separator()
+                                .menu(w.name_item, Box::new(NameNotes))
+                        });
                 }
                 if open {
                     menu = menu

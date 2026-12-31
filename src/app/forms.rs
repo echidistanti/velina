@@ -1,7 +1,7 @@
-//! Filling the form of a PDF on its pages, and saving the copy.
+//! Filling the form of a PDF on its pages; and, for the notes too, undoing and saving.
 
 use super::*;
-use crate::forms::{Barred, Form, Refusal, Spot, Unsaved, beside, letters};
+use crate::draft::{Barred, Copy, Draft, Refusal, Spot, Stamp, Unsaved, beside, letters};
 use crate::look::{control, icon};
 use gpui_kit::component::input::{Textarea, TextareaState};
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
@@ -9,7 +9,7 @@ use gpui_kit::{Bounds, DismissEvent, Div, Focusable, MouseButton, Point, Toggled
 use pdfcraft_forms::{Field, FieldKind, FieldValue, flags};
 use std::path::Path;
 
-/// How many changes to a form can be undone.
+/// How many changes can be undone.
 const UNDONE: usize = 50;
 
 /// Where the text of a field is typed.
@@ -49,6 +49,15 @@ struct Settling {
     text: SharedString,
 }
 
+/// A change that can be undone, or done again.
+struct Step {
+    number: u32,
+    /// All that was written, on the other side of the change.
+    draft: Draft,
+    /// The pages that look different.
+    pages: Vec<usize>,
+}
+
 pub struct Filling {
     /// On the field one is at, when nothing is being typed in it. The Tab key comes into the form through it.
     pub focus: FocusHandle,
@@ -65,13 +74,13 @@ pub struct Filling {
     settling: Vec<Settling>,
     /// How many times each page has changed.
     editions: HashMap<usize, u32>,
-    /// The form after each change has a number of its own: the one it has now, the one last saved, and the last given.
+    /// What is written after each change has a number of its own: the one it has now, the one last saved, and the last given.
     edits: u32,
     saved: u32,
     given: u32,
-    /// The form as it was, to undo, and as it was going to be, to redo.
-    before: Vec<(u32, Form)>,
-    after: Vec<(u32, Form)>,
+    /// The changes to undo, and to do again.
+    before: Vec<Step>,
+    after: Vec<Step>,
     /// The question before closing is on screen.
     asking: bool,
     /// The window closes once the copy is saved.
@@ -137,20 +146,23 @@ fn size_of(field: &Field, spot: &Spot, scale: f32) -> Pixels {
 impl Velina {
     /// Says if the form of a file just opened is not to be filled.
     pub(super) fn tell_form(&mut self, doc: &Document, cx: &mut Context<Self>) {
-        match doc.form {
-            Err(Barred::Dynamic) => self.tell(self.words.form_dynamic, cx),
-            Err(Barred::Forbidden) => self.tell(self.words.form_forbidden, cx),
-            Ok(_) => {}
+        match doc.barred {
+            Some(Barred::Dynamic) => self.tell(self.words.form_dynamic, cx),
+            Some(Barred::Forbidden) => self.tell(self.words.form_forbidden, cx),
+            None => {}
         }
     }
 
-    pub(super) fn has_form(&self) -> bool {
-        matches!(&self.state, State::Open(doc) if doc.form().is_some())
+    /// Whether something is written that no file has.
+    pub(super) fn unsaved(&self, cx: &App) -> bool {
+        self.filling.edits != self.filling.saved || self.typed(cx).is_some() || self.noting_now(cx)
     }
 
-    /// Whether something is written that no saved copy has.
-    pub(super) fn unsaved(&self, cx: &App) -> bool {
-        self.filling.edits != self.filling.saved || self.typed(cx).is_some()
+    /// Whether what is written goes in a copy, and not in the file being read.
+    fn needs_copy(&self) -> bool {
+        // A copy made here is written over again.
+        !self.copied
+            && matches!(&self.state, State::Open(doc) if doc.draft.as_ref().is_none_or(|d| d.filled || d.signed))
     }
 
     /// What is being typed, if it is not what the field has already.
@@ -177,7 +189,7 @@ impl Velina {
     }
 
     /// Where a part of a page is in the window, if its row is laid out.
-    fn bounds_of(&self, page: usize, rect: [f32; 4]) -> Option<Bounds<Pixels>> {
+    pub(super) fn bounds_of(&self, page: usize, rect: [f32; 4]) -> Option<Bounds<Pixels>> {
         let State::Open(doc) = &self.state else {
             return None;
         };
@@ -334,6 +346,7 @@ impl Velina {
 
     /// Writes what was typed in the field. If it will not do the editor stays, and says why.
     pub(super) fn commit(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.settle_notes(window, cx);
         if let Some((at, text)) = self.typed(cx)
             && let Err(why) = self.write(at, FieldValue::Text(text), window, cx)
         {
@@ -363,6 +376,7 @@ impl Velina {
 
     /// Done with the form, for now: whether it could be.
     pub(super) fn leave_field(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.settle_notes(window, cx);
         if self.filling.at.is_none() {
             return true;
         }
@@ -562,7 +576,7 @@ impl Velina {
         let State::Open(doc) = &mut self.state else {
             return Ok(());
         };
-        let was = doc.form().cloned();
+        let was = doc.draft.clone();
         let pages = doc.fill(ix, &value).map_err(|why| match why {
             Refusal::Number { comma } => w.form_number.replace('#', if comma { "12,50" } else { "12.50" }).into(),
             Refusal::Like(like) => {
@@ -579,15 +593,9 @@ impl Velina {
             Refusal::Between(None, None) | Refusal::Other => SharedString::from(w.form_refused),
         })?;
         let undrawn = doc.form().and_then(|form| form.undrawn(ix));
-        let filling = &mut self.filling;
-        filling.before.extend(was.map(|was| (filling.edits, was)));
-        if filling.before.len() > UNDONE {
-            filling.before.remove(0);
+        if let Some(was) = was {
+            self.changed(was, pages, window);
         }
-        filling.after.clear();
-        filling.given += 1;
-        filling.edits = filling.given;
-        self.redraw(&pages, window);
         if let FieldValue::Text(text) = value
             && let State::Open(doc) = &self.state
             && let Some((spot, field)) = doc.form().and_then(|form| form.at(ix))
@@ -614,7 +622,25 @@ impl Velina {
         Ok(())
     }
 
+    /// Something was written on these pages, and can be undone.
+    pub(super) fn changed(&mut self, was: Draft, pages: Vec<usize>, window: &Window) {
+        self.redraw(&pages, window);
+        let filling = &mut self.filling;
+        filling.before.push(Step {
+            number: filling.edits,
+            draft: was,
+            pages,
+        });
+        if filling.before.len() > UNDONE {
+            filling.before.remove(0);
+        }
+        filling.after.clear();
+        filling.given += 1;
+        filling.edits = filling.given;
+    }
+
     fn redraw(&mut self, pages: &[usize], window: &Window) {
+        self.noting.forget_phrases();
         for &page in pages {
             *self.filling.editions.entry(page).or_default() += 1;
             self.ask_small(page, window);
@@ -625,9 +651,10 @@ impl Velina {
         !self.filling.before.is_empty()
     }
 
-    /// Takes back the last thing written in the form, or puts it back, and goes where it was.
+    /// Takes back the last thing written, or puts it back, and goes where it was.
     pub(super) fn undo(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.commit(window, cx) {
+        // A drawing not yet finished goes one line at a time.
+        if (back && self.unstroke(cx)) || !self.commit(window, cx) {
             return;
         }
         let State::Open(doc) = &mut self.state else {
@@ -639,21 +666,30 @@ impl Velina {
         } else {
             (&mut filling.after, &mut filling.before)
         };
-        let Some((number, form)) = from.pop() else {
+        let Some(Step { number, draft, pages }) = from.pop() else {
             return;
         };
-        let Some(was) = doc.refill(form.clone()) else {
+        let Some(was) = doc.redraft(draft) else {
             return;
         };
-        let (at, pages) = form.changes(&was);
-        to.push((filling.edits, was));
+        let field = doc.draft.as_ref().and_then(|draft| draft.differs(&was));
+        to.push(Step {
+            number: filling.edits,
+            draft: was,
+            pages: pages.clone(),
+        });
         filling.edits = number;
         filling.settling.clear();
+        self.noting.forget_wet();
         self.redraw(&pages, window);
-        if let Some(at) = at {
+        if let Some(at) = field {
             self.filling.at = Some(at);
             self.show_spot(at);
             self.filling.focus.focus(window, cx);
+        } else if let Some(&page) = pages.first()
+            && !pages.iter().any(|&page| self.in_view(self.rows.of(page)))
+        {
+            self.jump(page, cx);
         }
         cx.notify();
     }
@@ -791,7 +827,44 @@ impl Velina {
         matches!(&self.state, State::Open(doc) if doc.has_text())
     }
 
-    /// Asks where to save the copy, filled and turned as it is, and saves it there.
+    /// Writes the notes in the file; what was written in a form goes in a copy, and so does all of a signed file.
+    pub(super) fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.filling.asking = false;
+        if !self.may_save() || self.filling.saving {
+            return;
+        }
+        if !self.commit(window, cx) {
+            self.filling.closing = false;
+            return;
+        }
+        let State::Open(doc) = &self.state else {
+            return;
+        };
+        if !self.unsaved(cx) {
+            if doc.turn() == self.baked {
+                self.tell(self.words.save_nothing, cx);
+            } else {
+                self.save_as(window, cx);
+            }
+            return;
+        }
+        if self.needs_copy() {
+            if doc.draft.as_ref().is_some_and(|draft| draft.signed) {
+                self.tell(self.words.save_signed, cx);
+            }
+            self.save_as(window, cx);
+            return;
+        }
+        let (Some(path), Some(mut copy)) = (self.path.clone(), doc.copy()) else {
+            return;
+        };
+        // A page turned to be read is not turned in the file, unless a turned copy was asked for.
+        copy.turn = self.baked;
+        let then = self.stamp;
+        self.write_down(copy, path, move |copy, path| copy.save_over(path, then), window, cx);
+    }
+
+    /// Asks where to save the copy, filled, noted and turned as it is, and saves it there.
     pub(super) fn save_as(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.filling.asking = false;
         if !self.may_save() || self.filling.saving {
@@ -808,11 +881,13 @@ impl Velina {
         let turned = matches!(&self.state, State::Open(doc) if doc.turn() != self.baked);
         let beside = beside(
             &path,
-            match (self.filling.edits != self.filling.saved, turned) {
-                (true, _) => w.form_filled,
-                (false, true) => w.turned,
+            match &self.state {
+                State::Open(doc) if doc.draft.as_ref().is_some_and(|draft| draft.filled) => w.form_filled,
+                _ if self.filling.edits != 0 => w.noted,
+                _ if turned => w.turned,
                 _ => w.copy,
             },
+            "pdf",
         );
         let folder = beside.parent().unwrap_or(Path::new("/")).to_owned();
         let name = beside.file_name().unwrap_or_default().to_string_lossy().into_owned();
@@ -845,20 +920,38 @@ impl Velina {
             self.tell(self.words.form_original, cx);
             return;
         }
+        self.write_down(copy, to, |copy, to| copy.save(to), window, cx);
+    }
+
+    fn write_down(
+        &mut self,
+        copy: Copy,
+        to: PathBuf,
+        write: impl FnOnce(&Copy, &Path) -> Result<Stamp, Unsaved> + Send + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let (edits, turn, path) = (self.filling.edits, copy.turn, to.clone());
-        let writing = cx.background_executor().spawn(async move { copy.save(&path) });
+        let writing = cx.background_executor().spawn(async move { write(&copy, &path) });
         self.filling.saving = true;
         cx.spawn_in(window, async move |this, cx| {
             let done = writing.await;
-            // The window may have been closed in the meantime, and the copy is saved all the same.
+            // The window may have been closed in the meantime, and the file is saved all the same.
             let _ = this.update_in(cx, |app, window, cx| {
                 app.filling.saving = false;
                 let closing = std::mem::take(&mut app.filling.closing);
                 match done {
-                    Ok(()) => {
+                    Ok(stamp) => {
                         app.filling.saved = edits;
-                        app.baked = turn;
-                        app.moved(to, window, cx);
+                        app.stamp = stamp;
+                        if app.path.as_ref() == Some(&to) {
+                            app.tell(app.words.saved, cx);
+                        } else {
+                            app.baked = turn;
+                            app.copied = true;
+                            app.moved(to, window, cx);
+                        }
+                        // Something may have been written while it was being saved.
                         if closing {
                             app.close(window, cx);
                         }
@@ -866,9 +959,10 @@ impl Velina {
                     Err(why) => {
                         let why = match why {
                             Unsaved::Forbidden => app.words.turn_forbidden.into(),
+                            Unsaved::Changed => app.words.save_changed.into(),
                             Unsaved::Failed(why) => why,
                         };
-                        eprintln!("Velina: cannot save the copy: {why}");
+                        eprintln!("Velina: cannot save: {why}");
                         app.tell(app.words.form_not_saved.replace('#', &why), cx);
                     }
                 }
@@ -916,6 +1010,8 @@ impl Velina {
             return None;
         }
         let w = self.words;
+        let filled = matches!(&self.state, State::Open(doc) if doc.draft.as_ref().is_some_and(|draft| draft.filled));
+        let ask = if filled { w.form_ask } else { w.notes_ask };
         let app = cx.entity().downgrade();
         let answer = |id: &'static str, name: &'static str, main: bool| {
             control(id, Role::Button, name, true, p)
@@ -936,13 +1032,22 @@ impl Velina {
         };
         let (save, leave) = (app.clone(), app.clone());
         let save = press(
-            answer("ask-save", w.form_save_short, true).track_focus(&self.filling.ask),
+            answer(
+                "ask-save",
+                if self.needs_copy() {
+                    w.form_save_short
+                } else {
+                    w.save_short
+                },
+                true,
+            )
+            .track_focus(&self.filling.ask),
             true,
             None,
             move |_, window, cx| {
                 let _ = save.update(cx, |app, cx| {
                     app.filling.closing = true;
-                    app.save_as(window, cx);
+                    app.save(window, cx);
                 });
             },
         );
@@ -966,7 +1071,7 @@ impl Velina {
         let card = v_flex()
             .id("ask")
             .role(Role::AlertDialog)
-            .aria_label(w.form_ask)
+            .aria_label(ask)
             .max_w(u(420.0))
             .m(u(MARGIN))
             .p(u(20.0))
@@ -976,7 +1081,7 @@ impl Velina {
             .border_1()
             .border_color(p.line)
             .shadow_lg()
-            .child(text(w.form_ask, 16.0, p.text).font_weight(gpui_kit::FontWeight::SEMIBOLD))
+            .child(text(ask, 16.0, p.text).font_weight(gpui_kit::FontWeight::SEMIBOLD))
             .child(text(w.form_ask_more, 13.5, p.muted))
             .child(
                 h_flex()
@@ -1006,12 +1111,17 @@ impl Velina {
 
     /// In the toolbar, as long as something is not saved.
     pub(super) fn save_button(&self, wide: bool, p: Pal, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !self.has_form() || !self.unsaved(cx) {
+        if !self.unsaved(cx) {
             return None;
         }
         let w = self.words;
+        let (name, short) = if self.needs_copy() {
+            (w.form_save, w.form_save_short)
+        } else {
+            (w.save, w.save_short)
+        };
         let app = cx.entity().downgrade();
-        let el = control("save-as", Role::Button, w.form_save, true, p)
+        let el = control("save", Role::Button, name, true, p)
             .h(u(28.0))
             .px(u(if wide { 10.0 } else { 5.0 }))
             .mr(u(8.0))
@@ -1025,11 +1135,11 @@ impl Velina {
             .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
             .child(icon("save", 18.0, gpui_kit::white()))
             .when(wide, |s| {
-                s.child(text(w.form_save_short, 13.0, gpui_kit::white()).whitespace_nowrap())
+                s.child(text(short, 13.0, gpui_kit::white()).whitespace_nowrap())
             });
-        Some(press(el, true, Some(w.form_save.into()), move |_, window, cx| {
+        Some(press(el, true, Some(name.into()), move |_, window, cx| {
             // Nothing to do if the window is already gone.
-            let _ = app.update(cx, |app, cx| app.save_as(window, cx));
+            let _ = app.update(cx, |app, cx| app.save(window, cx));
         }))
     }
 }

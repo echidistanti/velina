@@ -1,6 +1,6 @@
 [package]
 name = "velina"
-version = "0.1.1"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.95"
 description = "A minimal PDF and comic reader for Linux"
@@ -14,7 +14,8 @@ fast_image_resize = "6.2.0"
 dirs = "7.0.0"
 # What scanned comics are made of; anything else in them is shown as a page that cannot be drawn.
 image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "tiff", "webp"] }
-# The page renderer of PdfCraft, and what it fills and saves forms with (MIT OR Apache-2.0), pinned.
+# The page renderer of PdfCraft, and what it writes notes, fills and saves forms with (MIT OR Apache-2.0), pinned.
+pdfcraft-annot = { git = "https://github.com/storytold/pdfcraft", rev = "58b865115e42fe941dddc5390461ee21bd1e87f5" }
 pdfcraft-cos = { git = "https://github.com/storytold/pdfcraft", rev = "58b865115e42fe941dddc5390461ee21bd1e87f5" }
 pdfcraft-forms = { git = "https://github.com/storytold/pdfcraft", rev = "58b865115e42fe941dddc5390461ee21bd1e87f5" }
 pdfcraft-model = { git = "https://github.com/storytold/pdfcraft", rev = "58b865115e42fe941dddc5390461ee21bd1e87f5" }

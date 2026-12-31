@@ -26,6 +26,15 @@ impl AssetSource for Assets {
             "velina/save.svg" => Some(include_bytes!("../assets/icons/save.svg")),
             "velina/more.svg" => Some(include_bytes!("../assets/icons/more.svg")),
             "velina/cover.svg" => Some(include_bytes!("../assets/icons/cover.svg")),
+            "velina/pencil.svg" => Some(include_bytes!("../assets/icons/pencil.svg")),
+            "velina/highlight.svg" => Some(include_bytes!("../assets/icons/highlight.svg")),
+            "velina/underline.svg" => Some(include_bytes!("../assets/icons/underline.svg")),
+            "velina/strike.svg" => Some(include_bytes!("../assets/icons/strike.svg")),
+            "velina/comment.svg" => Some(include_bytes!("../assets/icons/comment.svg")),
+            "velina/words.svg" => Some(include_bytes!("../assets/icons/words.svg")),
+            "velina/draw.svg" => Some(include_bytes!("../assets/icons/draw.svg")),
+            "velina/eraser.svg" => Some(include_bytes!("../assets/icons/eraser.svg")),
+            "velina/delete.svg" => Some(include_bytes!("../assets/icons/delete.svg")),
             _ => None,
         };
         match ours {

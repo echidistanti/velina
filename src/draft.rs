@@ -1,10 +1,12 @@
-//! The form of a PDF: its fields, what is written in them, and the filled copy. The file itself is never changed.
+//! A PDF as it is being written on: what is in the fields of its form, its notes, and how it is saved. What is written in
+//! a form goes only into a copy; notes also into the file itself, when asked.
 
+use crate::notes::{self, Note};
 use crate::turn::Turn;
 use pdfcraft_cos::{CosError, Document as Cos, Object, SaveOptions, pdf_date, write_incremental};
 use pdfcraft_forms::af::{Format, Validate};
 use pdfcraft_forms::{Field, FieldKind, FieldValue, FormError, flags};
-use pdfcraft_render::{DocInfo, Xfa, inspect};
+use pdfcraft_render::{DocInfo, PageInfo, Xfa, inspect};
 use std::fmt::Display;
 use std::io::Write;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -46,31 +48,65 @@ pub enum Refusal {
 }
 
 #[derive(Clone)]
-pub struct Form {
-    cos: Cos,
+pub struct Draft {
+    pub(crate) cos: Cos,
     fields: Vec<Field>,
-    /// In the order of the Tab key.
+    /// In the order of the Tab key. None if there is no form, or none to be filled.
     pub spots: Arc<Vec<Spot>>,
+    /// Something was written in the form.
+    pub filled: bool,
+    /// In the order of the pages.
+    pub notes: Arc<Vec<Note>>,
+    pub(crate) sheets: Arc<Vec<PageInfo>>,
+    /// Whether who made the file allows notes.
+    pub notable: bool,
+    /// Whether somebody signed it: any change to the file would undo that.
+    pub signed: bool,
 }
 
-impl Form {
-    /// The form of the file, if it has one with something to fill.
-    pub fn open(bytes: &Arc<Vec<u8>>, password: Option<&str>, info: &DocInfo) -> Result<Option<Self>, Barred> {
+impl Draft {
+    /// The file ready to be written on, and why its form cannot be, if so. None if it can only be read.
+    pub fn open(bytes: &Arc<Vec<u8>>, password: Option<&str>, info: &DocInfo) -> (Option<Self>, Option<Barred>) {
+        let read = catch_unwind(AssertUnwindSafe(|| {
+            let cos = Cos::open_with_password(bytes.clone(), password).ok()?;
+            let some = !info.fields.is_empty();
+            let fields = if some { pdfcraft_forms::fields(&cos) } else { Vec::new() };
+            let notes = if info.annotations.is_empty() {
+                Vec::new()
+            } else {
+                notes::list(&cos, &info.pages)
+            };
+            Some((cos, fields, notes))
+        }));
+        let Ok(Some((cos, fields, notes))) = read else {
+            return (None, None);
+        };
+        let signed = fields.iter().any(|f| {
+            let value = |d: &Cos| d.get(f.obj).as_dict().is_some_and(|d| d.get(b"V").is_some());
+            f.kind == FieldKind::Signature && value(&cos)
+        });
+        let (spots, barred) = match Self::places(&cos, &fields, info) {
+            Ok(spots) => (spots, None),
+            Err(why) => (Vec::new(), Some(why)),
+        };
+        let draft = Self {
+            notable: cos.permissions().is_none_or(|p| p.annotate()),
+            cos,
+            fields,
+            spots: Arc::new(spots),
+            filled: false,
+            notes: Arc::new(notes),
+            sheets: Arc::new(info.pages.clone()),
+            signed,
+        };
+        (Some(draft), barred)
+    }
+
+    /// Where there is something to fill.
+    fn places(cos: &Cos, fields: &[Field], info: &DocInfo) -> Result<Vec<Spot>, Barred> {
         if info.xfa == Some(Xfa::Dynamic) {
             return Err(Barred::Dynamic);
         }
-        if info.fields.is_empty() {
-            return Ok(None);
-        }
-        let read = catch_unwind(AssertUnwindSafe(|| {
-            let cos = Cos::open_with_password(bytes.clone(), password).ok()?;
-            let fields = pdfcraft_forms::fields(&cos);
-            Some((cos, fields))
-        }));
-        // One that cannot be read as a form is still a document to read.
-        let Ok(Some((cos, fields))) = read else {
-            return Ok(None);
-        };
         let mut spots = Vec::new();
         for (field, f) in fields.iter().enumerate() {
             if f.read_only() || matches!(f.kind, FieldKind::PushButton | FieldKind::Signature) {
@@ -98,18 +134,11 @@ impl Form {
                 spots.push((page, w.tab, spot));
             }
         }
-        if spots.is_empty() {
-            return Ok(None);
-        }
-        if cos.permissions().is_some_and(|p| !p.fill_forms()) {
+        if !spots.is_empty() && cos.permissions().is_some_and(|p| !p.fill_forms()) {
             return Err(Barred::Forbidden);
         }
         spots.sort_by_key(|&(page, tab, _)| (page, tab));
-        Ok(Some(Self {
-            cos,
-            fields,
-            spots: Arc::new(spots.into_iter().map(|(_, _, spot)| spot).collect()),
-        }))
+        Ok(spots.into_iter().map(|(_, _, spot)| spot).collect())
     }
 
     /// The place, and the field it belongs to.
@@ -174,20 +203,14 @@ impl Form {
         pages.dedup();
         self.cos = cos;
         self.fields = fields;
+        self.filled = true;
         Ok(pages)
     }
 
-    /// The first place where the two are filled differently, and the pages that look different.
-    pub fn changes(&self, other: &Self) -> (Option<usize>, Vec<usize>) {
-        let differs = |field: usize| self.fields.get(field) != other.fields.get(field);
-        let first = self.spots.iter().position(|spot| differs(spot.field));
-        let mut pages: Vec<usize> = (0..self.fields.len())
-            .filter(|&field| differs(field))
-            .flat_map(|field| self.fields[field].widgets.iter().filter_map(|w| w.page))
-            .collect();
-        pages.sort_unstable();
-        pages.dedup();
-        (first, pages)
+    /// The first place where the two are filled differently.
+    pub fn differs(&self, other: &Self) -> Option<usize> {
+        let same = |field: usize| self.fields.get(field) == other.fields.get(field);
+        self.spots.iter().position(|spot| !same(spot.field))
     }
 
     /// A letter written in the field that its font does not have.
@@ -203,6 +226,8 @@ impl Form {
 pub enum Unsaved {
     /// Who made the file does not allow its pages to be turned.
     Forbidden,
+    /// Something else has written in the file since it was read.
+    Changed,
     Failed(String),
 }
 
@@ -212,10 +237,18 @@ impl<E: Display> From<E> for Unsaved {
     }
 }
 
-/// All it takes to write the document elsewhere, as it was filled and turned.
+/// How a file was when last read or written here: its length, and when it was changed.
+pub type Stamp = Option<(u64, SystemTime)>;
+
+pub fn stamp(path: &Path) -> Stamp {
+    let about = std::fs::metadata(path).ok()?;
+    Some((about.len(), about.modified().ok()?))
+}
+
+/// All it takes to write the document down, as it was filled, noted and turned.
 pub struct Copy {
-    /// What was written in the form, if there is one.
-    pub form: Option<Form>,
+    /// None if it could only be read.
+    pub draft: Option<Draft>,
     pub paper: Arc<Paper>,
     pub password: Option<Arc<str>>,
     pub pages: usize,
@@ -225,10 +258,24 @@ pub struct Copy {
 
 impl Copy {
     /// Writes the copy, and never over the file it comes from.
-    pub fn save(&self, to: &Path) -> Result<(), Unsaved> {
+    pub fn save(&self, to: &Path) -> Result<Stamp, Unsaved> {
         if same(to, &self.original) {
             return Err("this is the original".into());
         }
+        self.put(to, None)
+    }
+
+    /// Writes in the file itself, unless it is no longer as it was then.
+    pub fn save_over(&self, file: &Path, then: Stamp) -> Result<Stamp, Unsaved> {
+        // One reached by a link is changed where it is, and the link stays.
+        let file = file.canonicalize()?;
+        if then.is_none() || stamp(&file) != then {
+            return Err(Unsaved::Changed);
+        }
+        self.put(&file, Some(std::fs::metadata(&file)?.permissions()))
+    }
+
+    fn put(&self, to: &Path, rights: Option<std::fs::Permissions>) -> Result<Stamp, Unsaved> {
         let bytes = catch_unwind(AssertUnwindSafe(|| self.bytes())).map_err(|_| "the file is damaged")??;
         let folder = to.parent().filter(|f| !f.as_os_str().is_empty());
         let mut builder = tempfile::Builder::new();
@@ -238,15 +285,18 @@ impl Copy {
         // Whole or not at all: a copy cut short would be worse than none.
         let mut file = builder.tempfile_in(folder.unwrap_or(Path::new(".")))?;
         file.write_all(&bytes)?;
+        if let Some(rights) = rights {
+            file.as_file().set_permissions(rights)?;
+        }
         file.as_file().sync_all()?;
         file.persist(to)?;
-        Ok(())
+        Ok(stamp(to))
     }
 
     /// The bytes of the copy, read again before anyone relies on them.
     fn bytes(&self) -> Result<Arc<Vec<u8>>, Unsaved> {
-        let mut cos = match &self.form {
-            Some(form) => form.cos.clone(),
+        let mut cos = match &self.draft {
+            Some(draft) => draft.cos.clone(),
             None => Cos::open_with_password(self.paper.latest().1, self.password.as_deref())?,
         };
         if self.turn != Turn::default() {
@@ -327,30 +377,31 @@ fn drop_xfa(cos: &mut Cos) -> Result<(), CosError> {
     Ok(())
 }
 
-/// The PDF the drawing threads read. It changes with what is written in the form.
+/// The PDF the drawing threads read. It changes with what is written on it.
 pub struct Paper {
     /// How many times it has changed, and the last change until somebody needs its bytes.
     next: Mutex<(u32, Option<Box<Cos>>)>,
     /// The bytes, and after how many changes.
     ready: Mutex<(u32, Arc<Vec<u8>>)>,
-    /// The bytes of the file, for a form with all its changes undone.
+    /// The bytes of the file, for when all is undone.
     file: Arc<Vec<u8>>,
 }
 
 impl Paper {
-    pub fn new(bytes: Arc<Vec<u8>>, form: Option<&Form>) -> Self {
-        // Some forms leave it to who opens them to draw what is in the fields.
+    pub fn new(bytes: Arc<Vec<u8>>, draft: Option<&Draft>) -> Self {
+        // Some files leave it to who opens them to draw what is in the fields, and the notes.
+        let draft = draft.filter(|draft| !draft.fields.is_empty() || !draft.notes.is_empty());
         Self {
-            next: Mutex::new((0, form.map(|form| Box::new(form.cos.clone())))),
+            next: Mutex::new((0, draft.map(|draft| Box::new(draft.cos.clone())))),
             ready: Mutex::new((0, bytes.clone())),
             file: bytes,
         }
     }
 
     /// Never waits for a drawing thread that is making the bytes.
-    pub fn change(&self, form: &Form) {
+    pub fn change(&self, draft: &Draft) {
         let mut next = self.next.lock().unwrap_or_else(PoisonError::into_inner);
-        *next = (next.0 + 1, Some(Box::new(form.cos.clone())));
+        *next = (next.0 + 1, Some(Box::new(draft.cos.clone())));
     }
 
     /// The bytes as they are now. Slow after a change: not for the thread of the window.
@@ -373,16 +424,15 @@ impl Paper {
 
 fn drawn(cos: &Cos) -> Option<Vec<u8>> {
     let filled = pdfcraft_forms::with_field_appearances(cos);
-    let cos = match &filled {
-        Some(filled) => filled,
-        None if cos.is_modified() => cos,
-        None => return None,
-    };
-    write_incremental(cos, &SaveOptions::default()).ok()
+    let cos = filled.as_ref().unwrap_or(cos);
+    let noted = pdfcraft_annot::with_missing_appearances(cos);
+    let cos = noted.as_ref().unwrap_or(cos);
+    let changed = filled.is_some() || noted.is_some() || cos.is_modified();
+    changed.then(|| write_incremental(cos, &SaveOptions::default()).ok())?
 }
 
-/// A name for the filled copy, next to the file it comes from, that no other file there has.
-pub fn beside(path: &Path, filled: &str) -> PathBuf {
+/// A name for what is made of a file, next to it, that no other file there has.
+pub fn beside(path: &Path, filled: &str, kind: &str) -> PathBuf {
     let stem = path.file_stem().unwrap_or_default().to_string_lossy();
     // The copy of a copy is not called "filled filled".
     let trimmed = stem.trim_end_matches(|c: char| c.is_ascii_digit()).trim_end();
@@ -391,10 +441,10 @@ pub fn beside(path: &Path, filled: &str) -> PathBuf {
         .map(str::trim_end)
         .filter(|s| !s.is_empty());
     let base = base.unwrap_or(&stem);
-    let mut to = path.with_file_name(format!("{base} {filled}.pdf"));
+    let mut to = path.with_file_name(format!("{base} {filled}.{kind}"));
     let mut number = 2;
     while to.exists() {
-        to = path.with_file_name(format!("{base} {filled} {number}.pdf"));
+        to = path.with_file_name(format!("{base} {filled} {number}.{kind}"));
         number += 1;
     }
     to
@@ -415,17 +465,18 @@ mod tests {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/form.pdf")
     }
 
-    fn read(path: &Path) -> Form {
+    fn read(path: &Path) -> Draft {
         let bytes = Arc::new(std::fs::read(path).expect("it is there"));
         let info = inspect(bytes.clone(), None).expect("it is a PDF");
-        let form = Form::open(&bytes, None, &info).expect("it may be filled");
-        form.expect("it has fields")
+        let (draft, barred) = Draft::open(&bytes, None, &info);
+        assert_eq!(barred, None);
+        draft.expect("it can be written on")
     }
 
-    fn copy(form: &Form, turn: Turn) -> Copy {
+    fn copy(form: &Draft, turn: Turn) -> Copy {
         let bytes = Arc::new(std::fs::read(file()).expect("it is there"));
         Copy {
-            form: Some(form.clone()),
+            draft: Some(form.clone()),
             paper: Arc::new(Paper::new(bytes, None)),
             password: None,
             pages: 2,
@@ -434,13 +485,13 @@ mod tests {
         }
     }
 
-    fn spot(form: &Form, name: &str, widget: usize) -> usize {
+    fn spot(form: &Draft, name: &str, widget: usize) -> usize {
         (0..form.spots.len())
             .find(|&ix| form.at(ix).is_some_and(|(s, f)| f.name == name && s.widget == widget))
             .expect("the field is there")
     }
 
-    fn write(form: &mut Form, name: &str, text: &str) -> Result<Vec<usize>, Refusal> {
+    fn write(form: &mut Draft, name: &str, text: &str) -> Result<Vec<usize>, Refusal> {
         let at = spot(form, name, 0);
         form.set(at, &FieldValue::Text(text.into()))
     }
@@ -498,7 +549,7 @@ mod tests {
         assert_eq!(read(&home.path().join("form.pdf")).text(0), "Mario Rossi");
         // One without a form, or with nothing written in it, turns too.
         let mut plain = copy(&form, Turn::default().right());
-        plain.form = None;
+        plain.draft = None;
         assert_eq!(turned(plain, "plain.pdf"), [90, 90]);
     }
 
@@ -508,9 +559,9 @@ mod tests {
         // The first change also works out the total, on the first page.
         write(&mut before, "name", "Mario Rossi").expect("some text");
         let mut after = before.clone();
-        assert_eq!(before.changes(&after), (None, vec![]));
-        write(&mut after, "place", "Napoli").expect("some text");
-        assert_eq!(before.changes(&after), (Some(spot(&before, "place", 0)), vec![1]));
+        assert_eq!(before.differs(&after), None);
+        assert_eq!(write(&mut after, "place", "Napoli"), Ok(vec![1]));
+        assert_eq!(before.differs(&after), Some(spot(&before, "place", 0)));
     }
 
     #[test]
@@ -543,6 +594,25 @@ mod tests {
     }
 
     #[test]
+    fn the_file_itself_is_written_only_if_nobody_else_did() {
+        let home = tempfile::tempdir().expect("a folder");
+        let mine = home.path().join("mine.pdf");
+        std::fs::copy(file(), &mine).expect("copied");
+        let mut form = read(&mine);
+        write(&mut form, "name", "Mario Rossi").expect("some text");
+        let mut copy = copy(&form, Turn::default());
+        copy.original = mine.clone();
+        let then = stamp(&mine);
+        let now = copy.save_over(&mine, then).expect("it is saved");
+        assert_eq!(read(&mine).text(0), "Mario Rossi");
+        // Again, over what was just written; and not after another program.
+        let now = copy.save_over(&mine, now).expect("it is saved again");
+        std::fs::write(&mine, b"%PDF-1.7 another").expect("written");
+        assert!(matches!(copy.save_over(&mine, now), Err(Unsaved::Changed)));
+        assert_eq!(std::fs::read(&mine).expect("it is there"), b"%PDF-1.7 another");
+    }
+
+    #[test]
     fn the_threads_that_draw_get_the_filled_pages() {
         let mut form = read(&file());
         let bytes = Arc::new(std::fs::read(file()).expect("it is there"));
@@ -561,19 +631,21 @@ mod tests {
     #[test]
     fn a_plain_document_has_no_form() {
         let path = file().with_file_name("sample.pdf");
-        let bytes = Arc::new(std::fs::read(&path).expect("it is there"));
-        let info = inspect(bytes.clone(), None).expect("it is a PDF");
-        assert!(matches!(Form::open(&bytes, None, &info), Ok(None)));
+        let plain = read(&path);
+        assert!(plain.spots.is_empty() && plain.notes.is_empty() && plain.notable && !plain.signed);
     }
 
     #[test]
     fn copies_have_names_of_their_own() {
         let home = tempfile::tempdir().expect("a folder");
         let at = |name: &str| home.path().join(name);
-        assert_eq!(beside(&at("form.pdf"), "filled"), at("form filled.pdf"));
+        assert_eq!(beside(&at("form.pdf"), "filled", "pdf"), at("form filled.pdf"));
         std::fs::write(at("form filled.pdf"), "").expect("written");
-        assert_eq!(beside(&at("form.pdf"), "filled"), at("form filled 2.pdf"));
-        assert_eq!(beside(&at("form filled.pdf"), "filled"), at("form filled 2.pdf"));
-        assert_eq!(beside(&at("form 2026.pdf"), "filled"), at("form 2026 filled.pdf"));
+        assert_eq!(beside(&at("form.pdf"), "filled", "pdf"), at("form filled 2.pdf"));
+        assert_eq!(beside(&at("form filled.pdf"), "filled", "pdf"), at("form filled 2.pdf"));
+        assert_eq!(
+            beside(&at("form 2026.pdf"), "filled", "pdf"),
+            at("form 2026 filled.pdf")
+        );
     }
 }

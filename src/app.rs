@@ -4,11 +4,13 @@ mod bars;
 mod forms;
 mod links;
 mod menu;
+mod notes;
 mod reading;
 mod side;
 mod toolbar;
 
 use crate::document::{Document, Drawn, Look, Sizes, WIDEST, near};
+use crate::draft::Stamp;
 use crate::i18n::{Words, words};
 use crate::look::{self, Caption, Pal, caption_button, pal, press, text, u};
 use crate::memory::{self, Place, Settings};
@@ -23,6 +25,7 @@ use gpui_kit::{
     AnyElement, App, Context, Decorations, Entity, FocusHandle, KeyBinding, ListAlignment, ListOffset, ListState,
     PathPromptOptions, Pixels, RenderImage, Role, ScrollEvent, SharedString, Subscription, Window, div, img, list, px,
 };
+use notes::Tool;
 use pdfcraft_render::OpenError;
 pub use side::Tab;
 use std::collections::HashMap;
@@ -34,7 +37,18 @@ gpui_kit::actions!(
     velina,
     [
         Open,
+        Save,
         SaveAs,
+        Pens,
+        PenHighlight,
+        PenUnderline,
+        PenStrike,
+        PenComment,
+        PenWords,
+        PenDraw,
+        PenErase,
+        ExportNotes,
+        NameNotes,
         NextField,
         PreviousField,
         PressField,
@@ -84,9 +98,17 @@ pub fn bind_keys(cx: &mut App) {
     let pages = Some("Velina && !Input");
     cx.bind_keys([
         KeyBinding::new("ctrl-o", Open, here),
-        // The menu writes the last one.
-        KeyBinding::new("ctrl-s", SaveAs, here),
+        KeyBinding::new("ctrl-s", Save, here),
         KeyBinding::new("ctrl-shift-s", SaveAs, here),
+        // Each tool for the notes is taken with its letter, and put down with the same or with Escape.
+        KeyBinding::new("f6", Pens, here),
+        KeyBinding::new("h", PenHighlight, pages),
+        KeyBinding::new("u", PenUnderline, pages),
+        KeyBinding::new("k", PenStrike, pages),
+        KeyBinding::new("n", PenComment, pages),
+        KeyBinding::new("t", PenWords, pages),
+        KeyBinding::new("d", PenDraw, pages),
+        KeyBinding::new("e", PenErase, pages),
         // While filling a form. The library has other uses for Tab in a text.
         KeyBinding::new("tab", NextField, Some("Field")),
         KeyBinding::new("shift-tab", PreviousField, Some("Field")),
@@ -179,6 +201,10 @@ pub struct Velina {
     toned: Tone,
     /// How turned the file at `path` is already, once a turned copy is saved there.
     baked: Turn,
+    /// The file at `path` is a copy made here, to be written over at will.
+    copied: bool,
+    /// How that file was when last read or written here.
+    stamp: Stamp,
     notice: Option<SharedString>,
     /// Counts the notices, so that one does not take away the next.
     told: u64,
@@ -204,6 +230,7 @@ pub struct Velina {
     reading: reading::Reading,
     filling: forms::Filling,
     linking: links::Linking,
+    noting: notes::Noting,
     page_field: Entity<InputState>,
     /// While only the page is shown, full screen: the zoom to go back to.
     presenting: Option<Zoom>,
@@ -293,6 +320,8 @@ impl Velina {
             recents: memory::recent(),
             toned: cx.global::<Settings>().tone,
             baked: Turn::default(),
+            copied: false,
+            stamp: None,
             notice: None,
             told: 0,
             entering: false,
@@ -311,6 +340,7 @@ impl Velina {
             reading,
             filling,
             linking,
+            noting: notes::Noting::default(),
             page_field,
             presenting: None,
             goto: None,
@@ -407,6 +437,9 @@ impl Velina {
                         app.read_text(&doc, turn, cx);
                         app.new_side(&doc, turn, window, cx);
                         app.tell_form(&doc, cx);
+                        app.stamp = doc.stamp;
+                        app.copied = false;
+                        app.noting = notes::Noting::default();
                         app.state = State::Open(Box::new(doc));
                     }
                     Err(e @ (OpenError::NeedsPassword | OpenError::WrongPassword)) => {
@@ -456,6 +489,7 @@ impl Velina {
             return;
         }
         self.filling.settled(drawn.page, drawn.look.2);
+        self.noting.settled(drawn.page, drawn.look.2);
         if let Some(picture) = drawn.picture
             && let Some((_, old)) = page.picture.replace((drawn.look, picture))
         {
@@ -586,6 +620,8 @@ impl Velina {
         let marks = self.marks(ix, f32::from(width) / w, cx);
         let links = self.links(ix, f32::from(width) / w, window, cx);
         let spots = self.spots(ix, f32::from(width) / w, window, cx);
+        let notes = self.notes_on(ix, f32::from(width) / w, cx);
+        let cursor = self.noting.cursor();
         let second = self.rows.pages(self.rows.of(ix)).start != ix;
         let page = self.pages.entry(ix).or_default();
         let have = page.picture.as_ref().map(|(at, _)| *at);
@@ -599,13 +635,14 @@ impl Velina {
             .w(width)
             .h(height)
             .bg(gpui_kit::rgb(paper))
-            .when(doc.has_text(), |s| s.cursor_text())
+            .when(doc.has_text(), |s| s.cursor(cursor))
             .when_some(page.picture.as_ref(), |s, (_, picture)| {
                 s.child(img(picture.clone()).size_full())
             })
             .children(marks)
             .children(links)
             .children(spots)
+            .children(notes)
             // The fold between two pages, faint enough not to cut a drawing that crosses it.
             .when(second, |s| {
                 let fold = gpui_kit::black().opacity(0.12);
@@ -945,6 +982,7 @@ impl Velina {
             return;
         }
         self.leave_field(window, cx);
+        self.drop_tool(window, cx);
         if !window.is_fullscreen() {
             self.entering = true;
             window.toggle_fullscreen();
@@ -1134,11 +1172,11 @@ impl Render for Velina {
         };
         let bars = (!presenting).then(|| {
             let title = self.bar(window, cx).into_any_element();
-            [title, self.toolbar(window, cx)]
+            [Some(title), Some(self.toolbar(window, cx)), self.pens_bar(window, cx)]
         });
         let mut column = self.side(p, cx);
         let notice = self.notice(p);
-        let (choices, question) = (self.choices(), self.question(p, cx));
+        let (choices, question, naming) = (self.choices(), self.question(p, cx), self.name_card(p, cx));
         let height = look::line_height(cx);
         let root = div()
             .id("window")
@@ -1153,7 +1191,18 @@ impl Render for Velina {
             .line_height(height)
             .on_action(cx.listener(|app, _: &Open, window, cx| app.choose(window, cx)))
             .on_action(|_: &Quit, _, cx| crate::quit(cx))
+            .on_action(cx.listener(|app, _: &Save, window, cx| app.save(window, cx)))
             .on_action(cx.listener(|app, _: &SaveAs, window, cx| app.save_as(window, cx)))
+            .on_action(cx.listener(|app, _: &Pens, window, cx| app.toggle_pens(window, cx)))
+            .on_action(cx.listener(|app, _: &PenHighlight, window, cx| app.take_tool(Tool::Highlight, window, cx)))
+            .on_action(cx.listener(|app, _: &PenUnderline, window, cx| app.take_tool(Tool::Underline, window, cx)))
+            .on_action(cx.listener(|app, _: &PenStrike, window, cx| app.take_tool(Tool::Strike, window, cx)))
+            .on_action(cx.listener(|app, _: &PenComment, window, cx| app.take_tool(Tool::Comment, window, cx)))
+            .on_action(cx.listener(|app, _: &PenWords, window, cx| app.take_tool(Tool::Words, window, cx)))
+            .on_action(cx.listener(|app, _: &PenDraw, window, cx| app.take_tool(Tool::Draw, window, cx)))
+            .on_action(cx.listener(|app, _: &PenErase, window, cx| app.take_tool(Tool::Erase, window, cx)))
+            .on_action(cx.listener(|app, _: &ExportNotes, window, cx| app.export_notes(window, cx)))
+            .on_action(cx.listener(|app, _: &NameNotes, window, cx| app.ask_name(window, cx)))
             .on_action(cx.listener(|app, _: &NextField, window, cx| app.step_field(true, window, cx)))
             .on_action(cx.listener(|app, _: &PreviousField, window, cx| app.step_field(false, window, cx)))
             .on_action(cx.listener(|app, _: &PressField, window, cx| app.press_field(window, cx)))
@@ -1265,7 +1314,7 @@ impl Render for Velina {
             .on_action(cx.listener(|app, _: &FindPrevious, _, cx| app.step_match(false, cx)))
             .on_action(cx.listener(|app, _: &CopyText, _, cx| app.copy(cx)))
             .on_action(cx.listener(|app, _: &Dismiss, window, cx| app.dismiss(window, cx)))
-            .children(bars.into_iter().flatten())
+            .children(bars.into_iter().flatten().flatten())
             .child(
                 div()
                     .flex_1()
@@ -1279,6 +1328,7 @@ impl Render for Velina {
             )
             .children(choices)
             .children(question)
+            .children(naming)
             .child(look::drop_cover(w.drop, p));
         let app = cx.entity().downgrade();
         look::drop_zone(root, move |paths, window, cx| {
