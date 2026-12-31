@@ -53,7 +53,7 @@ A picture can be your signature, in a PNG with a transparent ground: put it ther
 The notes are listed in the column on the left, one press away from their page, and *Export the notes* puts them in a Markdown file: page by page, the phrases you marked and what you said of them.
 
 <p align="center">
-  <img src="docs/noted.png" width="80%" alt="A page with highlighted lines, the box of a comment open, and the list of the notes on the left">
+  <img src="docs/noted.png" width="80%" alt="Some text selected with the menu of the right button open, a highlight, an underline, a comment and words on the page, and the list of the notes on the left">
 </p>
 
 ## Forms, filled on the page
@@ -66,7 +66,7 @@ Type where the form wants it, go on with <kbd>Tab</kbd>, undo with <kbd>Ctrl</kb
 
 ## Why Velina
 
-- **It opens at once.** Pages are drawn as you reach them, and a comic is read one page at a time however big the file is.
+- **It opens at once.** Pages are drawn as you reach them, and a comic is read one page at a time however big the file is. The memory they took is given back when you stop.
 - **It remembers.** Every file opens again where you left it, with its zoom, its layout and its rotation.
 - **Two pages side by side.** With the cover on its own if you like, as a book or a comic wants.
 - **Contents, thumbnails and notes.** In a column on the left, one key away and as wide as you pull it.
