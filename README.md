@@ -22,9 +22,9 @@ Written in Rust. <i>Velina</i> is Italian for tissue paper: so thin that you see
 
 ### Download
 
-| | Velina 0.1.0 |
+| | Velina 0.1.1 |
 | --- | --- |
-| **Linux, AppImage** | [Velina-0.1.0-x86_64.AppImage](https://github.com/echidistanti/velina/releases/download/v0.1.0/Velina-0.1.0-x86_64.AppImage) |
+| **Linux, AppImage** | [Velina-0.1.1-x86_64.AppImage](https://github.com/echidistanti/velina/releases/download/v0.1.1/Velina-0.1.1-x86_64.AppImage) |
 | **Windows** | coming soon |
 | **macOS** | coming soon |
 
