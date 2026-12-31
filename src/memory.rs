@@ -56,7 +56,15 @@ impl Default for Settings {
 impl gpui_kit::Global for Settings {}
 
 pub fn settings() -> Settings {
-    folder().map_or_else(Settings::default, |f| settings_in(&f))
+    let Some(folder) = folder() else {
+        return Settings::default();
+    };
+    // Up to 0.3.0 it also said where the last picture was, maybe a signature: written again, it no longer does.
+    let old = std::fs::read_to_string(folder.join("settings.json"));
+    if old.is_ok_and(|old| old.contains("\"picture\"")) {
+        return change_settings(|_| {}).0;
+    }
+    settings_in(&folder)
 }
 
 /// Changes the settings as they are on the disk now: another Velina may have changed others since. Where they cannot be

@@ -31,7 +31,7 @@ use notes::Tool;
 use pdfcraft_render::OpenError;
 pub use side::{COLUMN, Tab};
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -1385,7 +1385,7 @@ impl Render for Velina {
             .children(naming)
             .children(print)
             .on_drag_move(cx.listener(|app, e: &DragMoveEvent<ExternalPaths>, _, cx| {
-                let pictures = app.takes_pictures(e.drag(cx).paths());
+                let pictures = e.drag(cx).paths().iter().all(|path| app.takes_picture(path));
                 if app.dropping != pictures {
                     app.dropping = pictures;
                     cx.notify();
@@ -1400,12 +1400,12 @@ impl Render for Velina {
         let app = cx.entity().downgrade();
         look::drop_zone(root, move |paths, window, cx| {
             let _ = app.update(cx, |app, cx| {
-                if app.takes_pictures(&paths) {
-                    app.drop_pictures(paths, window, cx);
-                } else {
-                    // It opens the files as the dialog does.
-                    app.take(paths, window, cx);
+                let (pictures, files): (Vec<_>, _) = paths.into_iter().partition(|path| app.takes_picture(path));
+                if !pictures.is_empty() {
+                    app.drop_pictures(pictures, window, cx);
                 }
+                // The rest is opened as the dialog does.
+                app.take(files, window, cx);
             });
         })
     }

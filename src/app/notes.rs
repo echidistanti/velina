@@ -425,13 +425,10 @@ impl Velina {
         }
     }
 
-    /// Whether files dragged over the window are pictures to be put on the page.
-    pub(super) fn takes_pictures(&self, paths: &[PathBuf]) -> bool {
+    /// Whether a file dragged over the window is a picture to be put on the page.
+    pub(super) fn takes_picture(&self, path: &Path) -> bool {
         let text = matches!(&self.state, State::Open(doc) if doc.has_text());
-        text && self.presenting.is_none()
-            && self.printing.is_none()
-            && !paths.is_empty()
-            && paths.iter().all(|path| notes::picture(path))
+        text && self.presenting.is_none() && self.printing.is_none() && notes::picture(path)
     }
 
     /// Puts the pictures dropped where they were let go; beside the page, in the middle of it.
