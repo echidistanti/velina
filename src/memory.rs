@@ -21,8 +21,6 @@ pub struct Settings {
     pub text: u32,
     /// The name the notes are signed with, if the reader wrote one.
     pub author: String,
-    /// The picture last put on a page: most often a signature, wanted again.
-    pub picture: Option<PathBuf>,
     /// What is written on a page with, and how big.
     pub face: Face,
     pub letters: u32,
@@ -47,7 +45,6 @@ impl Default for Settings {
             tone: Tone::Paper,
             text: 100,
             author: String::new(),
-            picture: None,
             face: Face::default(),
             letters: 12,
             column: COLUMN.0,

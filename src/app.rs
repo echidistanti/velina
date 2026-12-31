@@ -23,9 +23,9 @@ use gpui_kit::component::input::{self, Input, InputEvent, InputState};
 use gpui_kit::component::{TitleBar, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, Decorations, Entity, FocusHandle, KeyBinding, ListAlignment, ListOffset, ListState,
-    MouseButton, MouseMoveEvent, PathPromptOptions, Pixels, RenderImage, Role, ScrollEvent, SharedString, Subscription,
-    Window, div, img, list, px,
+    AnyElement, App, Context, Decorations, DragMoveEvent, Entity, ExternalPaths, FocusHandle, KeyBinding,
+    ListAlignment, ListOffset, ListState, MouseButton, MouseMoveEvent, PathPromptOptions, Pixels, RenderImage, Role,
+    ScrollEvent, SharedString, Subscription, Window, div, img, list, px,
 };
 use notes::Tool;
 use pdfcraft_render::OpenError;
@@ -221,6 +221,8 @@ pub struct Velina {
     /// How that file was when last read or written here.
     stamp: Stamp,
     notice: Option<SharedString>,
+    /// Whether the files last dragged over the window were pictures for the page.
+    dropping: bool,
     /// Counts the notices, so that one does not take away the next.
     told: u64,
     /// Full screen was asked for and has not come yet.
@@ -343,6 +345,7 @@ impl Velina {
             copied: false,
             stamp: None,
             notice: None,
+            dropping: false,
             told: 0,
             entering: false,
             pages: HashMap::new(),
@@ -1381,11 +1384,29 @@ impl Render for Velina {
             .children(question)
             .children(naming)
             .children(print)
-            .child(look::drop_cover(w.drop, p));
+            .on_drag_move(cx.listener(|app, e: &DragMoveEvent<ExternalPaths>, _, cx| {
+                let pictures = app.takes_pictures(e.drag(cx).paths());
+                if app.dropping != pictures {
+                    app.dropping = pictures;
+                    cx.notify();
+                }
+            }))
+            // For a picture one has to see the page.
+            .child(if self.dropping {
+                look::drop_hint(w.picture_drop, p)
+            } else {
+                look::drop_cover(w.drop, p)
+            });
         let app = cx.entity().downgrade();
         look::drop_zone(root, move |paths, window, cx| {
-            // A drop opens the files as the dialog does.
-            let _ = app.update(cx, |app, cx| app.take(paths, window, cx));
+            let _ = app.update(cx, |app, cx| {
+                if app.takes_pictures(&paths) {
+                    app.drop_pictures(paths, window, cx);
+                } else {
+                    // It opens the files as the dialog does.
+                    app.take(paths, window, cx);
+                }
+            });
         })
     }
 }

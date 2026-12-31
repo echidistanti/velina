@@ -435,6 +435,30 @@ pub fn drop_cover(label: impl Into<SharedString>, p: Pal) -> Div {
         .child(text(label, 20.0, p.text))
 }
 
+/// Says `label` at the foot of the element while files are over the `drop_zone` around it, and leaves the rest to be seen.
+pub fn drop_hint(label: impl Into<SharedString>, p: Pal) -> Div {
+    div()
+        .invisible()
+        .absolute()
+        .bottom(u(28.0))
+        .left_0()
+        .w_full()
+        .flex()
+        .justify_center()
+        .drag_over::<ExternalPaths>(|s, _, _, _| s)
+        .group_drag_over::<ExternalPaths>(DROP_GROUP, |s| s.visible())
+        .child(
+            text(label, 13.0, p.text)
+                .px(u(14.0))
+                .py(u(7.0))
+                .rounded_full()
+                .bg(p.panel)
+                .border_2()
+                .border_color(p.accent)
+                .shadow_md(),
+        )
+}
+
 /// The same in a colour already worked out, such as the one of the text around it.
 pub fn stroke(window: &mut Window, points: &[Point<Pixels>], width: f32, color: Hsla) {
     let mut path = PathBuilder::stroke(px(width));

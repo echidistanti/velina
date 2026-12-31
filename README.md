@@ -48,7 +48,7 @@ Written in Rust. <i>Velina</i> is Italian for tissue paper: so thin that you see
 
 Select some text and press the right button: highlight it in five colours, underline it, strike it out, or comment it. The same button elsewhere on the page leaves a comment there, writes on it in the letters and size you like, or puts a picture. To draw by hand, to erase or to mark one line after the other there is a bar with the tools, behind the pencil. Comments, words and drawings are dragged where you want them, and <kbd>Ctrl</kbd>+<kbd>Z</kbd> takes back anything. <kbd>Ctrl</kbd>+<kbd>S</kbd> writes it all in the file, as any other PDF program reads it.
 
-A picture can be your signature, in a PNG with a transparent ground: put it there, drag it, size it by a corner. Velina remembers it for the next time. It is the picture of a signature, and not a digital one.
+A picture can be your signature, in a PNG with a transparent ground: drop it on the page from the file manager, or choose it with the right button, then drag it and size it by a corner. Velina does not remember it. It is the picture of a signature, and not a digital one.
 
 The notes are listed in the column on the left, one press away from their page, and *Export the notes* puts them in a Markdown file: page by page, the phrases you marked and what you said of them.
 

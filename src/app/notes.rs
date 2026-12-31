@@ -250,8 +250,6 @@ pub struct Noting {
     /// The picture on a page that shows its corners.
     picked: Option<(usize, usize)>,
     grip: Option<Grip>,
-    /// Where the picture being chosen goes, if that was said first.
-    waiting: Option<(usize, Point)>,
 }
 
 impl Noting {
@@ -352,9 +350,9 @@ impl Velina {
         self.noting.picked = None;
         self.noting.open = true;
         self.noting.tool = (self.noting.tool != Some(tool)).then_some(tool);
-        self.noting.waiting = None;
-        if self.noting.tool == Some(Tool::Picture) && self.noting.picture.is_none() {
-            self.last_picture(window, cx);
+        self.noting.picture = None;
+        if self.noting.tool == Some(Tool::Picture) {
+            self.choose_picture(None, window, cx);
         }
         cx.notify();
     }
@@ -362,19 +360,13 @@ impl Velina {
     pub(super) fn drop_tool(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.settle_notes(window, cx);
         self.noting.tool = None;
+        self.noting.picture = None;
         self.noting.path = None;
         cx.notify();
     }
 
-    /// The one of the last time, if it is still there.
-    fn last_picture(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        match cx.global::<Settings>().picture.clone().filter(|path| path.is_file()) {
-            Some(path) => self.load_picture(path, window, cx),
-            None => self.choose_picture(window, cx),
-        }
-    }
-
-    fn choose_picture(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Asks for a picture, to be put there or to be held until one says where.
+    fn choose_picture(&mut self, there: Option<(usize, Point)>, window: &mut Window, cx: &mut Context<Self>) {
         let paths = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -388,52 +380,86 @@ impl Velina {
             };
             // The window may have been closed while the file dialog was up.
             let _ = this.update_in(cx, |app, window, cx| match path {
-                Some(path) => app.load_picture(path, window, cx),
+                Some(path) => app.load_picture(path, there, window, cx),
                 // Thought better of it.
-                None if app.noting.waiting.take().is_some() => {}
-                None if app.noting.picture.is_none() && app.noting.tool == Some(Tool::Picture) => {
-                    app.drop_tool(window, cx)
-                }
-                None => {}
+                None => app.no_picture(window, cx),
             });
         })
         .detach();
     }
 
-    fn load_picture(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        let from = path.clone();
-        let reading = cx.background_executor().spawn(async move { Picture::open(&from) });
+    fn load_picture(
+        &mut self,
+        path: PathBuf,
+        there: Option<(usize, Point)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let reading = cx.background_executor().spawn(async move { Picture::open(&path) });
         cx.spawn_in(window, async move |this, cx| {
             let read = reading.await;
             // The window may have been closed in the meantime.
-            let _ = this.update_in(cx, |app, window, cx| match read {
-                Ok(picture) => {
-                    app.noting.picture = Some(Arc::new(picture));
-                    if cx.global::<Settings>().picture.as_ref() != Some(&path) {
-                        menu::set(|settings| settings.picture = Some(path), cx);
+            let _ = this.update_in(cx, |app, window, cx| match (read, there) {
+                (Ok(picture), Some((page, at))) => app.put_picture(&picture, page, at, window, cx),
+                (Ok(picture), None) => {
+                    // The tool may have been put down while it was read.
+                    if app.noting.tool == Some(Tool::Picture) {
+                        app.noting.picture = Some(Arc::new(picture));
+                        cx.notify();
                     }
-                    if let Some((page, at)) = app.noting.waiting.take() {
-                        app.put_picture(page, at, window, cx);
-                    }
-                    cx.notify();
                 }
-                Err(why) => {
+                (Err(why), _) => {
                     eprintln!("Velina: cannot read the picture: {why}");
                     app.tell(app.words.picture_failed, cx);
-                    if app.noting.picture.is_none() && app.noting.tool == Some(Tool::Picture) {
-                        app.drop_tool(window, cx);
-                    }
+                    app.no_picture(window, cx);
                 }
             });
         })
         .detach();
     }
 
-    /// Puts the picture in hand on a page, around a point.
-    fn put_picture(&mut self, page: usize, [x, y]: Point, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(picture) = self.noting.picture.clone() else {
+    /// With nothing to put down, the tool goes too.
+    fn no_picture(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.noting.tool == Some(Tool::Picture) && self.noting.picture.is_none() {
+            self.drop_tool(window, cx);
+        }
+    }
+
+    /// Whether files dragged over the window are pictures to be put on the page.
+    pub(super) fn takes_pictures(&self, paths: &[PathBuf]) -> bool {
+        let text = matches!(&self.state, State::Open(doc) if doc.has_text());
+        text && self.presenting.is_none()
+            && self.printing.is_none()
+            && !paths.is_empty()
+            && paths.iter().all(|path| notes::picture(path))
+    }
+
+    /// Puts the pictures dropped where they were let go; beside the page, in the middle of it.
+    pub(super) fn drop_pictures(&mut self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.may_note(cx) || !self.leave_field(window, cx) {
             return;
-        };
+        }
+        let (page, [x, y]) = self.point_under(window.mouse_position()).unwrap_or_else(|| {
+            let page = self.page_seen();
+            let (w, h) = self.sheet_size(page);
+            (page, [w * 0.5, h * 0.5])
+        });
+        for (ix, path) in paths.into_iter().enumerate() {
+            // One does not hide the other.
+            let aside = 24.0 * ix as f32;
+            self.load_picture(path, Some((page, [x + aside, y + aside])), window, cx);
+        }
+    }
+
+    /// Puts a picture on a page, around a point. It is not kept for another time: it may well be a signature.
+    fn put_picture(
+        &mut self,
+        picture: &Picture,
+        page: usize,
+        [x, y]: Point,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let (w, h) = self.sheet_size(page);
         let (wide, high) = (picture.wide as f32, picture.high as f32);
         let fit = (SIGNATURE.0.min(w * 0.8) / wide).min(SIGNATURE.1.min(h * 0.8) / high);
@@ -442,10 +468,11 @@ impl Velina {
         let top = (y - high * 0.5).clamp(0.0, (h - high).max(0.0));
         let rect = [left, top, left + wide, top + high];
         let author = cx.global::<Settings>().author.clone();
-        let put = |draft: &mut Draft| draft.stamp(page, &picture, rect, &author).map(Some);
+        let put = |draft: &mut Draft| draft.stamp(page, picture, rect, &author).map(Some);
         if let Some(index) = self.mend(vec![page], put, window, cx) {
-            // One is enough most of the times, and now it is to be put in its place.
+            // Now it is to be put in its place.
             self.noting.tool = None;
+            self.noting.picture = None;
             self.noting.picked = Some((page, index));
             self.tell(self.words.picture_told, cx);
         }
@@ -806,6 +833,14 @@ impl Velina {
         true
     }
 
+    /// The point of a page there, if there is a page.
+    fn point_under(&self, at: gpui_kit::Point<Pixels>) -> Option<(usize, Point)> {
+        self.point_at(at).filter(|&(page, [x, y])| {
+            let (w, h) = self.sheet_size(page);
+            (0.0..=w).contains(&x) && (0.0..=h).contains(&y)
+        })
+    }
+
     /// The mouse went down on the pages: whether that was for a note.
     pub(super) fn press_note(
         &mut self,
@@ -817,10 +852,7 @@ impl Velina {
         self.settle_writing(window, cx);
         self.noting.pressed = None;
         self.noting.down = true;
-        let on = self.point_at(at).filter(|&(page, [x, y])| {
-            let (w, h) = self.sheet_size(page);
-            (0.0..=w).contains(&x) && (0.0..=h).contains(&y)
-        });
+        let on = self.point_under(at);
         if self.noting.tool.is_none()
             && let Some((page, at)) = on
             && !self.on_link(page, at)
@@ -872,7 +904,11 @@ impl Velina {
             // The first press is to be done with the one before.
             Tool::Comment if !busy => self.comment_there(page, at, window, cx),
             Tool::Words if !busy => self.write_there(page, at, window, cx),
-            Tool::Picture => self.put_picture(page, at, window, cx),
+            Tool::Picture => {
+                if let Some(picture) = self.noting.picture.clone() {
+                    self.put_picture(&picture, page, at, window, cx);
+                }
+            }
             Tool::Draw | Tool::Erase => {
                 let colour = self.noting.colour(tool);
                 let same = |sketch: &Sketch| tool == Tool::Draw && sketch.page == page && sketch.colour == colour;
@@ -1135,7 +1171,7 @@ impl Velina {
                 .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
                 .child(text(w.picture_other, 12.5, p.text).whitespace_nowrap());
             press(el, true, None, move |_, window, cx| {
-                let _ = app.update(cx, |app, cx| app.choose_picture(window, cx));
+                let _ = app.update(cx, |app, cx| app.choose_picture(None, window, cx));
             })
         });
         Some(
@@ -1761,12 +1797,7 @@ impl Velina {
             );
             rows.push(
                 self.menu_line("menu-picture", w.menu_picture, "I", p, cx, move |app, window, cx| {
-                    if app.noting.picture.is_some() {
-                        app.put_picture(page, point, window, cx);
-                    } else {
-                        app.noting.waiting = Some((page, point));
-                        app.last_picture(window, cx);
-                    }
+                    app.choose_picture(Some((page, point)), window, cx);
                 }),
             );
         } else {

@@ -163,6 +163,11 @@ pub struct Picture {
     cover: Option<Vec<u8>>,
 }
 
+/// Whether a file is a picture, by its name.
+pub fn picture(path: &Path) -> bool {
+    ImageFormat::from_path(path).is_ok_and(|format| format.reading_enabled())
+}
+
 impl Picture {
     /// Slow with a big one: not for the thread of the window.
     pub fn open(path: &Path) -> Result<Self, String> {
