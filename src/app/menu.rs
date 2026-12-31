@@ -96,6 +96,7 @@ impl Velina {
                 }
                 if open {
                     menu = menu
+                        .menu(bare(w.print), Box::new(Print))
                         .separator()
                         .menu_with_enable(bare(w.back), Box::new(Back), past)
                         .menu_with_enable(bare(w.forward), Box::new(Forward), ahead)

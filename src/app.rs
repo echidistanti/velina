@@ -5,6 +5,7 @@ mod forms;
 mod links;
 mod menu;
 mod notes;
+mod printing;
 mod reading;
 mod side;
 mod toolbar;
@@ -40,6 +41,7 @@ gpui_kit::actions!(
         Open,
         Save,
         SaveAs,
+        Print,
         Pens,
         PenHighlight,
         PenUnderline,
@@ -96,13 +98,15 @@ const MARGIN: f32 = 24.0;
 const GAP: f32 = 12.0;
 
 pub fn bind_keys(cx: &mut App) {
-    let here = Some(CONTEXT);
+    // Nor behind the panel for printing.
+    let here = Some("Velina && !Printing");
     // Not while typing the password, where these keys are letters or move the caret.
-    let pages = Some("Velina && !Input");
+    let pages = Some("Velina && !Input && !Printing");
     cx.bind_keys([
         KeyBinding::new("ctrl-o", Open, here),
         KeyBinding::new("ctrl-s", Save, here),
         KeyBinding::new("ctrl-shift-s", SaveAs, here),
+        KeyBinding::new("ctrl-p", Print, here),
         // Each tool for the notes is taken with its letter, and put down with the same or with Escape.
         KeyBinding::new("f6", Pens, here),
         KeyBinding::new("h", PenHighlight, pages),
@@ -128,7 +132,7 @@ pub fn bind_keys(cx: &mut App) {
         // A text has its own, and leaves these to the form when it has nothing more to take back.
         KeyBinding::new("ctrl-z", input::Undo, here),
         KeyBinding::new("ctrl-shift-z", input::Redo, here),
-        KeyBinding::new("ctrl-q", Quit, here),
+        KeyBinding::new("ctrl-q", Quit, Some(CONTEXT)),
         KeyBinding::new("f11", FullScreen, here),
         KeyBinding::new("pagedown", PageDown, pages),
         KeyBinding::new("space", PageDown, pages),
@@ -160,7 +164,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("f3", FindNext, here),
         KeyBinding::new("shift-f3", FindPrevious, here),
         KeyBinding::new("ctrl-c", CopyText, pages),
-        KeyBinding::new("escape", Dismiss, here),
+        KeyBinding::new("escape", Dismiss, Some(CONTEXT)),
     ]);
 }
 
@@ -242,6 +246,8 @@ pub struct Velina {
     filling: forms::Filling,
     linking: links::Linking,
     noting: notes::Noting,
+    /// The panel for printing, while it is open.
+    printing: Option<Box<printing::Printing>>,
     page_field: Entity<InputState>,
     /// While only the page is shown, full screen: the zoom to go back to.
     presenting: Option<Zoom>,
@@ -355,6 +361,7 @@ impl Velina {
             filling,
             linking,
             noting: notes::Noting::default(),
+            printing: None,
             page_field,
             presenting: None,
             goto: None,
@@ -423,6 +430,7 @@ impl Velina {
             }
         }
         self.state = State::Loading;
+        self.printing = None;
         self.reading.clear(window, cx);
         self.goto = None;
         self.list.reset(0);
@@ -567,6 +575,7 @@ impl Velina {
         // One still to be restored says better where the reader was, and so does a page still to go to.
         self.restore = self.restore.take().or(place);
         self.stale = true;
+        self.lay_sheets(cx);
         cx.notify();
     }
 
@@ -1196,6 +1205,7 @@ impl Render for Velina {
             let title = self.bar(window, cx).into_any_element();
             [Some(title), Some(self.toolbar(window, cx)), self.pens_bar(window, cx)]
         });
+        let print = self.print_card(p, window, cx);
         let mut column = self.side(p, cx);
         let notice = self.notice(p);
         let pages_menu = self.pages_menu(p, cx);
@@ -1221,6 +1231,7 @@ impl Render for Velina {
             .on_action(|_: &Quit, _, cx| crate::quit(cx))
             .on_action(cx.listener(|app, _: &Save, window, cx| app.save(window, cx)))
             .on_action(cx.listener(|app, _: &SaveAs, window, cx| app.save_as(window, cx)))
+            .on_action(cx.listener(|app, _: &Print, window, cx| app.open_print(window, cx)))
             .on_action(cx.listener(|app, _: &Pens, window, cx| app.toggle_pens(window, cx)))
             .on_action(cx.listener(|app, _: &PenHighlight, window, cx| app.take_tool(Tool::Highlight, window, cx)))
             .on_action(cx.listener(|app, _: &PenUnderline, window, cx| app.take_tool(Tool::Underline, window, cx)))
@@ -1360,6 +1371,7 @@ impl Render for Velina {
             .children(pages_menu)
             .children(question)
             .children(naming)
+            .children(print)
             .child(look::drop_cover(w.drop, p));
         let app = cx.entity().downgrade();
         look::drop_zone(root, move |paths, window, cx| {

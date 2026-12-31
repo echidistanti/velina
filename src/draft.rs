@@ -308,10 +308,7 @@ impl Copy {
             if cos.permissions().is_some_and(|p| !p.modify() && !p.assemble()) {
                 return Err(Unsaved::Forbidden);
             }
-            for page in pdfcraft_model::pages(&cos) {
-                let turned = page.rotation(&cos) + 90 * i64::from(self.turn.quarters());
-                cos.update_dict(page.obj, |d| d.set(b"Rotate".to_vec(), Object::Int(turned % 360)))?;
-            }
+            turn_pages(&mut cos, self.turn)?;
         }
         // What is written in a password field stays out of the file, as the standard asks.
         if pdfcraft_forms::has_password_values(&cos) {
@@ -357,6 +354,18 @@ fn refusal(field: &Field) -> Refusal {
         Format::Date(like) | Format::Time(like) | Format::Mask(like) => Refusal::Like(like.clone()),
         _ => Refusal::Other,
     }
+}
+
+/// Turns every page, besides how it is turned already.
+pub fn turn_pages(cos: &mut Cos, turn: Turn) -> Result<(), CosError> {
+    if turn == Turn::default() {
+        return Ok(());
+    }
+    for page in pdfcraft_model::pages(cos) {
+        let turned = page.rotation(cos) + 90 * i64::from(turn.quarters());
+        cos.update_dict(page.obj, |d| d.set(b"Rotate".to_vec(), Object::Int(turned % 360)))?;
+    }
+    Ok(())
 }
 
 /// Some forms are described twice, and Adobe's program would show the other description, still empty.

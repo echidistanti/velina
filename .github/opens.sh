@@ -175,6 +175,31 @@ xdotool key ctrl+q; wait $pid || true
 cmp -n "$(stat -c %s tests/data/sample.pdf)" tests/data/sample.pdf "$forms/noted.pdf"
 noted="$(python3 -c "import sys, pypdf; print([(a.get_object()['/Subtype'], a.get_object().get('/Contents')) for p in pypdf.PdfReader(sys.argv[1]).pages for a in p.get('/Annots') or [] if a.get_object()['/Subtype'] != '/Popup'])" "$forms/noted.pdf" || true)"; echo "$noted"
 
+# Printing, with a CUPS that is only a few lines and keeps what it is given.
+cups=$(mktemp -d)
+cat > "$cups/lpstat" <<'SH'
+#!/bin/sh
+case "$*" in *-e*) printf 'Home\nHP_Envy\n';; *) printf 'printer Home is idle.\n\tDescription: Home printer\nsystem default destination: Home\n';; esac
+SH
+cat > "$cups/lpoptions" <<'SH'
+#!/bin/sh
+printf 'PageSize/Media Size: Letter *A4 A5\nDuplex/2-Sided Printing: *None DuplexNoTumble DuplexTumble\n'
+SH
+cat > "$cups/lp" <<'SH'
+#!/bin/sh
+here="$(dirname "$0")"; echo "$*" > "$here/words"; cat > "$here/printed.pdf"; echo "request id is Home-1 (0 file(s))"
+SH
+chmod +x "$cups"/*
+PATH="$cups:$PATH" "$app" "$forms/noted.pdf" >> "$out/log.txt" 2>&1 & pid=$!; sleep 10
+xdotool windowactivate --sync "$(xdotool search --onlyvisible --class velina | head -1)" || true
+xdotool key ctrl+p; sleep 5
+import -window root "$out/44-print.png"
+xdotool key Return; sleep 4
+import -window root "$out/45-printed.png"
+xdotool key ctrl+q; wait $pid || true
+told="$(cat "$cups/words" || true)"; echo "$told"
+printed="$(python3 -c "import sys, pypdf; print([[round(float(v)) for v in p.mediabox[2:]] for p in pypdf.PdfReader(sys.argv[1]).pages])" "$cups/printed.pdf" || true)"; echo "$printed"
+
 # A link to a note half way down the last page, and back.
 "$app" "$PWD/tests/data/links.pdf" >> "$out/log.txt" 2>&1 & pid=$!; sleep 10
 xdotool windowactivate --sync "$(xdotool search --onlyvisible --class velina | head -1)" || true
@@ -218,6 +243,8 @@ echo "left behind: $(ls -d /tmp/velina-*/ 2> /dev/null | grep -v velina-home || 
 # Last, so that the pictures are all there to look at.
 grep -q "line 3" <<< "$copied"
 grep -q "'/Highlight', 'mine'" <<< "$noted"; grep -q "'/Ink'" <<< "$noted"
+test "$told" = "-d Home -n 1 -t noted.pdf -o media=A4 -o sides=one-sided -o collate=true -o print-scaling=none -o fit-to-page=false"
+test "$printed" = "[[595, 842], [595, 842], [595, 842]]"
 test "$closed" = "[2]"
 test "$followed" = "[2]"
 test "$rotated" = "[90, 90, 90]"

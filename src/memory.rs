@@ -28,6 +28,17 @@ pub struct Settings {
     pub letters: u32,
     /// How wide the column on the left is.
     pub column: f32,
+    pub print: Printed,
+}
+
+/// How one last printed. The pages and the copies are another matter each time.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Printed {
+    pub printer: Option<String>,
+    pub paper: Option<String>,
+    pub two_sided: bool,
+    pub grey: bool,
 }
 
 impl Default for Settings {
@@ -40,6 +51,7 @@ impl Default for Settings {
             face: Face::default(),
             letters: 12,
             column: COLUMN.0,
+            print: Printed::default(),
         }
     }
 }

@@ -5,6 +5,7 @@ use crate::draft::{Barred, Copy, Draft, Paper, Refusal, Stamp, stamp};
 use crate::links::{self, Link};
 use crate::notes::Note;
 use crate::outline::{self, Entry};
+use crate::press::Press;
 use crate::tone::Tone;
 use crate::turn::Turn;
 use gpui_kit::RenderImage;
@@ -71,7 +72,7 @@ pub type Sizes = async_channel::Receiver<Vec<(usize, Size)>>;
 const REST: Duration = Duration::from_secs(5);
 
 /// How often to look whether a page has been unpacked.
-const PAUSE: Duration = Duration::from_millis(30);
+pub const PAUSE: Duration = Duration::from_millis(30);
 
 /// What comes back: no picture if the page was scrolled away, or could not be drawn.
 pub struct Drawn {
@@ -136,7 +137,7 @@ pub fn cover(path: &Path, width: u32) -> Cover {
 
 /// Where the pages come from.
 #[derive(Clone)]
-enum Source {
+pub(crate) enum Source {
     Pdf {
         paper: Arc<Paper>,
         config: RenderConfig,
@@ -224,7 +225,7 @@ impl Painter {
 }
 
 /// At the true size, a pixel of a scan is one of the screen.
-fn points((w, h): (u32, u32)) -> Size {
+pub fn points((w, h): (u32, u32)) -> Size {
     (w as f32 * 0.75, h as f32 * 0.75)
 }
 
@@ -427,6 +428,20 @@ impl Document {
             original: self.path.clone(),
             turn: self.turn,
         })
+    }
+
+    /// Whether who made the file allows it to be printed.
+    pub fn printable(&self) -> bool {
+        let rights = self.draft.as_ref().and_then(|draft| draft.cos.permissions());
+        rights.is_none_or(|rights| rights.print())
+    }
+
+    /// The document as it is now, to be printed.
+    pub fn press(&self) -> Press {
+        Press {
+            source: self.source.clone(),
+            turn: self.turn,
+        }
     }
 
     pub fn turn(&self) -> Turn {
@@ -638,7 +653,7 @@ fn read(
     }
 }
 
-fn text(renderer: &mut PageRenderer, page: usize) -> Arc<PageText> {
+pub fn text(renderer: &mut PageRenderer, page: usize) -> Arc<PageText> {
     let answer = renderer.render(RenderRequest {
         page,
         kind: RequestKind::Text,
@@ -656,7 +671,7 @@ fn take(want: Want, now: &mut Vec<usize>, sweep: &mut Option<usize>) {
     }
 }
 
-fn draw(renderer: &mut PageRenderer, page: usize, scale: f32, preview: bool) -> Option<RgbaImage> {
+pub fn draw(renderer: &mut PageRenderer, page: usize, scale: f32, preview: bool) -> Option<RgbaImage> {
     let out = renderer.render(RenderRequest {
         page,
         scale,

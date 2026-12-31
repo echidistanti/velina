@@ -57,6 +57,12 @@ impl Velina {
             cx,
             |app, _, cx| app.toggle_side(cx),
         ))
+        // In a narrow window it is in the menu.
+        .when(wide >= px(860.0), |row| {
+            row.child(self.tool("print", "print", w.print, None, p, cx, |app, window, cx| {
+                app.open_print(window, cx)
+            }))
+        })
         .child(line())
         .child(self.tool(
             "previous-page",

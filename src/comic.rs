@@ -3,8 +3,9 @@
 
 use fast_image_resize::images::Image;
 use fast_image_resize::{FilterType, PixelType, ResizeAlg, ResizeOptions, Resizer};
+use image::codecs::jpeg::JpegEncoder;
 use image::metadata::Orientation;
-use image::{DynamicImage, ImageDecoder, ImageReader, RgbaImage};
+use image::{DynamicImage, ExtendedColorType, ImageDecoder, ImageEncoder as _, ImageReader, RgbaImage};
 use rar_rs::{ArchiveReader, CancelToken, ExtractErrorPolicy, ExtractOptions};
 use std::cmp::Ordering;
 use std::fs::File;
@@ -337,6 +338,67 @@ impl Shelf {
     pub fn draw(&mut self, page: usize, width: u32) -> Option<(RgbaImage, (u32, u32))> {
         self.guarded(|shelf| draw(&shelf.read(page, None)?, width))
     }
+
+    pub fn plate(&mut self, page: usize) -> Option<Plate> {
+        self.guarded(|shelf| plate(shelf.read(page, None)?))
+    }
+}
+
+/// A page as a printer takes it.
+pub struct Plate {
+    pub jpeg: Vec<u8>,
+    pub size: (u32, u32),
+    pub grey: bool,
+}
+
+/// The picture as it is, if it is a JPEG any printer can take; or made into one.
+fn plate(bytes: Vec<u8>) -> Option<Plate> {
+    let upright = decoder(&bytes)?.1 == Orientation::NoTransforms;
+    if let Some((size, parts @ (1 | 3))) = jpeg(&bytes).filter(|_| upright) {
+        return Some(Plate {
+            jpeg: bytes,
+            size,
+            grey: parts == 1,
+        });
+    }
+    let (picture, _) = draw(&bytes, u32::MAX)?;
+    let (w, h) = picture.dimensions();
+    let pixels = picture.as_chunks::<4>().0;
+    let colours: Vec<u8> = pixels.iter().flat_map(|&[b, g, r, _]| [r, g, b]).collect();
+    let mut jpeg = Vec::new();
+    JpegEncoder::new_with_quality(&mut jpeg, 95)
+        .write_image(&colours, w, h, ExtendedColorType::Rgb8)
+        .ok()?;
+    Some(Plate {
+        jpeg,
+        size: (w, h),
+        grey: false,
+    })
+}
+
+/// The size of a JPEG and how many colours it is made of, if it is of the common kinds.
+fn jpeg(bytes: &[u8]) -> Option<((u32, u32), u8)> {
+    let two = |at: usize| Some(u16::from_be_bytes([*bytes.get(at)?, *bytes.get(at + 1)?]));
+    if two(0)? != 0xffd8 {
+        return None;
+    }
+    let mut at = 2;
+    loop {
+        match two(at)? {
+            // Filling between one part and the next.
+            0xffff => at += 1,
+            0xffc0..=0xffc2 => {
+                let (h, w) = (two(at + 5)?, two(at + 7)?);
+                let usual = *bytes.get(at + 4)? == 8 && w > 0 && h > 0;
+                return usual.then_some(((w.into(), h.into()), *bytes.get(at + 9)?));
+            }
+            // Of another kind, or with its size nowhere to be found.
+            0xffc3 | 0xffc5..=0xffc7 | 0xffc9..=0xffcb | 0xffcd..=0xffcf | 0xffd9 | 0xffda => return None,
+            0xff01 | 0xffd0..=0xffd7 => at += 2,
+            0xff02.. => at += 2 + usize::from(two(at + 2)?),
+            _ => return None,
+        }
+    }
 }
 
 /// Upright, whichever way the camera was held.
@@ -411,6 +473,21 @@ pub mod tests {
             .write_to(&mut out, image::ImageFormat::Png)
             .expect("a picture");
         out.into_inner()
+    }
+
+    #[test]
+    fn a_jpeg_is_printed_as_it_is_and_the_rest_becomes_one() {
+        let mut bytes = Vec::new();
+        JpegEncoder::new(&mut bytes)
+            .write_image(&[90; 12 * 7], 12, 7, ExtendedColorType::L8)
+            .expect("a picture");
+        let same = plate(bytes.clone()).expect("a page");
+        assert_eq!((same.size, same.grey, same.jpeg == bytes), ((12, 7), true, true));
+        let made = plate(png(20, 30, 200)).expect("a page");
+        assert_eq!((made.size, made.grey), ((20, 30), false));
+        assert_eq!(jpeg(&made.jpeg), Some(((20, 30), 3)));
+        // Cut short, it is nothing.
+        assert_eq!(jpeg(&bytes[..10]), None);
     }
 
     /// Page 2 is a double one. Packed out of order, with things that are not pages.
