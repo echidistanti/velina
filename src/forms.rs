@@ -333,6 +333,8 @@ pub struct Paper {
     next: Mutex<(u32, Option<Box<Cos>>)>,
     /// The bytes, and after how many changes.
     ready: Mutex<(u32, Arc<Vec<u8>>)>,
+    /// The bytes of the file, for a form with all its changes undone.
+    file: Arc<Vec<u8>>,
 }
 
 impl Paper {
@@ -340,7 +342,8 @@ impl Paper {
         // Some forms leave it to who opens them to draw what is in the fields.
         Self {
             next: Mutex::new((0, form.map(|form| Box::new(form.cos.clone())))),
-            ready: Mutex::new((0, bytes)),
+            ready: Mutex::new((0, bytes.clone())),
+            file: bytes,
         }
     }
 
@@ -360,8 +363,8 @@ impl Paper {
         if let Some(cos) = changed {
             ready.0 = edition;
             // If it cannot be drawn anew, better the pages of before than none.
-            if let Ok(Some(bytes)) = catch_unwind(AssertUnwindSafe(|| drawn(&cos))) {
-                ready.1 = Arc::new(bytes);
+            if let Ok(bytes) = catch_unwind(AssertUnwindSafe(|| drawn(&cos))) {
+                ready.1 = bytes.map_or_else(|| self.file.clone(), Arc::new);
             }
         }
         (ready.0, ready.1.clone())
@@ -550,6 +553,9 @@ mod tests {
         let (second, new) = paper.latest();
         assert!(second > first && new.len() > old.len());
         assert!(Arc::ptr_eq(&new, &paper.latest().1));
+        // All undone: the pages of the file, and not the last ones drawn.
+        paper.change(&read(&file()));
+        assert_eq!(paper.latest().1.len(), old.len());
     }
 
     #[test]

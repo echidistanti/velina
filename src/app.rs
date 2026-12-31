@@ -239,9 +239,13 @@ impl Velina {
         ];
         watching.push(reading.watch(window, cx));
         let filling = forms::Filling::new(cx);
-        watching.push(cx.on_focus(&filling.focus, window, Self::enter_form));
+        watching.push(cx.on_focus(&filling.focus, window, |_, window, cx| {
+            cx.defer_in(window, Self::enter_form)
+        }));
         let linking = links::Linking::new(cx);
-        watching.push(cx.on_focus(&linking.focus, window, Self::enter_links));
+        watching.push(cx.on_focus(&linking.focus, window, |_, window, cx| {
+            cx.defer_in(window, Self::enter_links)
+        }));
         let page_field =
             cx.new(|cx| InputState::new(window, cx).validate(|typed, _| typed.chars().all(|c| c.is_ascii_digit())));
         watching.push(
