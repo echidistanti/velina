@@ -9,6 +9,7 @@ mod notes;
 mod printing;
 mod reading;
 mod side;
+mod tabs;
 mod toolbar;
 
 use crate::document::{Cover, Document, Drawn, Look, Sizes, WIDEST, near};
@@ -27,7 +28,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Context, Decorations, DragMoveEvent, Entity, ExternalPaths, FocusHandle, KeyBinding,
     ListAlignment, ListOffset, ListState, MouseButton, MouseMoveEvent, PathPromptOptions, PinchEvent, Pixels,
-    RenderImage, Role, ScrollEvent, SharedString, Subscription, Window, div, img, list, px,
+    RenderImage, Role, ScrollEvent, SharedString, Subscription, WeakEntity, Window, div, img, list, px,
 };
 #[cfg(target_os = "macos")]
 pub use menu::menu_bar;
@@ -38,6 +39,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
+pub use tabs::Tabs;
 
 gpui_kit::actions!(
     velina,
@@ -66,6 +68,9 @@ gpui_kit::actions!(
         PressLink,
         Quit,
         CloseWindow,
+        CloseTab,
+        NextTab,
+        PreviousTab,
         Hide,
         HideOthers,
         ShowAll,
@@ -155,8 +160,11 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(command!("z"), input::Undo, here),
         KeyBinding::new(command!("shift-z"), input::Redo, here),
         KeyBinding::new(command!("q"), Quit, Some(CONTEXT)),
+        KeyBinding::new(command!("w"), CloseTab, Some(CONTEXT)),
+        KeyBinding::new("ctrl-tab", NextTab, Some(CONTEXT)),
+        KeyBinding::new("ctrl-shift-tab", PreviousTab, Some(CONTEXT)),
         #[cfg(target_os = "macos")]
-        KeyBinding::new("cmd-w", CloseWindow, Some(CONTEXT)),
+        KeyBinding::new("shift-cmd-w", CloseWindow, Some(CONTEXT)),
         #[cfg(target_os = "macos")]
         KeyBinding::new("cmd-h", Hide, None),
         #[cfg(target_os = "macos")]
@@ -220,6 +228,11 @@ enum State {
 
 pub struct Velina {
     words: Words,
+    tabs: WeakEntity<Tabs>,
+    /// The file of a tab nobody has looked at yet.
+    later: Option<PathBuf>,
+    /// Whether another tab is in view.
+    hidden: bool,
     focus: FocusHandle,
     state: State,
     name: Option<SharedString>,
@@ -295,9 +308,9 @@ pub struct Velina {
 }
 
 impl Velina {
-    pub fn new(path: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    /// It opens its file when it is first shown.
+    fn new(file: Option<PathBuf>, tabs: WeakEntity<Tabs>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
-        focus.focus(window, cx);
         let password = cx.new(|cx| InputState::new(window, cx).placeholder(words().password).masked(true));
         let reading = reading::Reading::new(window, cx);
         let mut watching = vec![
@@ -305,11 +318,6 @@ impl Velina {
                 if matches!(e, InputEvent::PressEnter { .. }) {
                     app.unlock(window, cx);
                 }
-            }),
-            cx.observe_window_appearance(window, |_, _, cx| {
-                let settings = cx.global::<Settings>().clone();
-                look::apply(&settings, cx);
-                cx.notify();
             }),
             // Ctrl+Q ends the program without closing the windows first.
             cx.on_app_quit(|app, _| {
@@ -343,20 +351,11 @@ impl Velina {
                 }
             }),
         );
-        let weak = cx.entity().downgrade();
-        window.on_window_should_close(cx, move |window, cx| {
-            // Nothing to ask or to remember if the view is already gone.
-            weak.update(cx, |app, cx| {
-                let closes = app.may_close(window, cx);
-                if closes {
-                    app.finish();
-                }
-                closes
-            })
-            .unwrap_or(true)
-        });
         let mut this = Self {
             words: words(),
+            tabs,
+            later: None,
+            hidden: true,
             focus,
             state: State::Empty,
             name: None,
@@ -406,12 +405,37 @@ impl Velina {
             _watching: watching,
             turn: 0,
         };
-        if let Some(path) = path {
-            this.load(path, window, cx);
-        } else {
-            this.draw_covers(window, cx);
+        if let Some(file) = file {
+            this.expect(file);
         }
         this
+    }
+
+    /// Takes a file, to be opened when this tab is shown.
+    fn expect(&mut self, file: PathBuf) {
+        self.name = Some(
+            file.file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned()
+                .into(),
+        );
+        self.later = Some(file);
+    }
+
+    fn entitle(&self, window: &mut Window) {
+        match &self.name {
+            Some(name) => window.set_window_title(&format!("{name} – Velina")),
+            None => window.set_window_title("Velina"),
+        }
+    }
+
+    fn forget_pages(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        for (_, page) in self.pages.drain() {
+            if let Some((_, picture)) = page.picture {
+                cx.drop_image(picture, Some(window));
+            }
+        }
     }
 
     /// The last thing before the window goes, however it does: writes down the place, and lets go of the file and of what
@@ -440,6 +464,9 @@ impl Velina {
                 cx.drop_image(picture, Some(window));
             }
         }
+        self.expect(path.clone());
+        self.later = None;
+        self.entitle(window);
         self.recents = memory::recent();
         self.recents.retain(|file| *file != path);
         self.start(path, None, window, cx);
@@ -463,24 +490,13 @@ impl Velina {
     fn start(&mut self, path: PathBuf, password: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         self.turn += 1;
         let turn = self.turn;
-        for (_, page) in self.pages.drain() {
-            if let Some((_, picture)) = page.picture {
-                cx.drop_image(picture, Some(window));
-            }
-        }
+        self.forget_pages(window, cx);
         self.state = State::Loading;
         self.printing = None;
         self.reading.clear(window, cx);
         self.goto = None;
         self.list.reset(0);
         self.rows = Rows::default();
-        let name: SharedString = path
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default()
-            .into();
-        window.set_window_title(&format!("{name} – Velina"));
-        self.name = Some(name);
         let (tx, rx) = async_channel::unbounded::<Drawn>();
         let again = path.clone();
         let opening = cx
@@ -566,7 +582,8 @@ impl Velina {
         }
         self.filling.settled(drawn.page, drawn.look.2);
         self.noting.settled(drawn.page, drawn.look.2);
-        if let Some(picture) = drawn.picture
+        // One asked for before another tab was shown is asked for again.
+        if let Some(picture) = drawn.picture.filter(|_| !self.hidden)
             && let Some((_, old)) = page.picture.replace((drawn.look, picture))
         {
             cx.drop_image(old, None);
@@ -641,25 +658,6 @@ impl Velina {
             let _ = this.update_in(cx, |app, window, cx| app.take(paths, window, cx));
         })
         .detach();
-    }
-
-    /// Whether there is nothing in this window yet.
-    #[cfg(target_os = "macos")]
-    pub fn is_free(&self) -> bool {
-        matches!(self.state, State::Empty)
-    }
-
-    /// The first file goes into this window if it is empty; every other one gets a window of its own.
-    pub fn take(&mut self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
-        let mut paths = paths.into_iter();
-        if matches!(self.state, State::Empty | State::Locked { .. } | State::Trouble(_))
-            && let Some(first) = paths.next()
-        {
-            self.load(first, window, cx);
-        }
-        for path in paths {
-            cx.defer(move |cx| crate::open_window(Some(path), cx));
-        }
     }
 
     /// One row of the list: a page, or two side by side.
@@ -893,11 +891,7 @@ impl Velina {
         self.list.reset(self.rows.count());
         self.goto = Some(here);
         self.laid.0 = px(0.0);
-        for (_, page) in self.pages.drain() {
-            if let Some((_, picture)) = page.picture {
-                cx.drop_image(picture, Some(window));
-            }
-        }
+        self.forget_pages(window, cx);
         self.forget_small(window, cx);
         if told {
             self.tell(self.words.turn_told, cx);
@@ -1137,12 +1131,7 @@ impl Velina {
         } else {
             (Caption::Maximize, w.maximize)
         };
-        let left = h_flex().min_w_0().px(u(4.0)).child(
-            text(self.name.clone().unwrap_or_else(|| "Velina".into()), 13.0, p.text)
-                .overflow_hidden()
-                .whitespace_nowrap()
-                .text_ellipsis(),
-        );
+        let left = self.strip(p, cx);
         let app = cx.entity().downgrade();
         let buttons = h_flex()
             .h_full()
@@ -1163,7 +1152,7 @@ impl Velina {
                 p,
                 move |window, cx| {
                     // Nothing to do if the view is already gone.
-                    let _ = app.update(cx, |app, cx| app.close(window, cx));
+                    let _ = app.update(cx, |app, cx| app.close_window(window, cx));
                 },
             ));
         TitleBar::new()
@@ -1307,7 +1296,10 @@ impl Render for Velina {
             )
             .on_action(cx.listener(|app, _: &Open, window, cx| app.choose(window, cx)))
             .on_action(|_: &Quit, _, cx| crate::quit(cx))
-            .on_action(cx.listener(|app, _: &CloseWindow, window, cx| app.close(window, cx)))
+            .on_action(cx.listener(|app, _: &CloseWindow, window, cx| app.close_window(window, cx)))
+            .on_action(cx.listener(|app, _: &CloseTab, window, cx| app.close(window, cx)))
+            .on_action(cx.listener(|app, _: &NextTab, window, cx| app.step_tab(true, window, cx)))
+            .on_action(cx.listener(|app, _: &PreviousTab, window, cx| app.step_tab(false, window, cx)))
             .on_action(|_: &Hide, _, cx| cx.hide())
             .on_action(|_: &HideOthers, _, cx| cx.hide_other_apps())
             .on_action(|_: &ShowAll, _, cx| cx.unhide_other_apps())

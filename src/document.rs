@@ -71,6 +71,8 @@ pub type Sizes = async_channel::Receiver<Vec<(usize, Size)>>;
 /// With nothing to do for so long, a thread lets go of the file as it had read it, and of what it had unpacked of it: to
 /// begin again takes a few thousandths of a second.
 const REST: Duration = Duration::from_secs(5);
+/// The one that draws the pages in view waits longer: one may just be reading.
+const LONG_REST: Duration = Duration::from_secs(30);
 
 /// How often to look whether a page has been unpacked.
 pub const PAUSE: Duration = Duration::from_millis(30);
@@ -321,15 +323,23 @@ impl Document {
         let focus = Arc::new(AtomicUsize::new(0));
         let (reader, from) = (focus.clone(), source.clone());
         std::thread::spawn(move || {
-            let mut painter = Painter::new(from);
+            let mut painter = None;
             let mut queue: Vec<Ask> = Vec::new();
             loop {
                 if queue.is_empty() {
-                    match inbox.recv() {
+                    match inbox.recv_timeout(LONG_REST) {
                         Ok(ask) => queue.push(ask),
-                        Err(_) => return,
+                        Err(mpsc::RecvTimeoutError::Timeout) => {
+                            painter = None;
+                            match inbox.recv() {
+                                Ok(ask) => queue.push(ask),
+                                Err(_) => return,
+                            }
+                        }
+                        Err(mpsc::RecvTimeoutError::Disconnected) => return,
                     }
                 }
+                let painter = painter.get_or_insert_with(|| Painter::new(from.clone()));
                 queue.extend(inbox.try_iter());
                 // Of a page asked for in many sizes, as while an edge is being dragged, only the last is wanted.
                 let mut seen = HashSet::new();

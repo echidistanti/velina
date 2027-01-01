@@ -957,8 +957,8 @@ impl Velina {
                             app.moved(to, window, cx);
                         }
                         // Something may have been written while it was being saved.
-                        if closing {
-                            app.close(window, cx);
+                        if closing && app.may_close(window, cx) {
+                            app.leave_tab(window, cx);
                         }
                     }
                     Err(why) => {
@@ -980,8 +980,10 @@ impl Velina {
     fn moved(&mut self, to: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         let name: SharedString = to.file_name().unwrap_or_default().to_string_lossy().into_owned().into();
         self.tell(self.words.form_saved.replace('#', &name), cx);
-        window.set_window_title(&format!("{name} – Velina"));
         self.name = Some(name);
+        if !self.hidden {
+            self.entitle(window);
+        }
         self.path = Some(to);
         self.saved = None;
         self.remember();
@@ -990,14 +992,7 @@ impl Velina {
         self.change_marks(|all| *all = marks, cx);
     }
 
-    /// Closes the window, unless there is something to ask first.
-    pub fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.may_close(window, cx) {
-            self.finish();
-            window.remove_window();
-        }
-    }
-
+    /// Whether it can go. If not, it asks what to do.
     pub(super) fn may_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.commit(window, cx) && !self.unsaved(cx) {
             return true;
@@ -1064,8 +1059,7 @@ impl Velina {
             true,
             None,
             move |_, window, cx| {
-                let _ = leave.update(cx, |app, _| app.finish());
-                window.remove_window();
+                let _ = leave.update(cx, |app, cx| app.leave_tab(window, cx));
             },
         );
         let cancel = press(

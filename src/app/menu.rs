@@ -8,7 +8,7 @@ use crate::memory::Settings;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::Undo;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
-use gpui_kit::{Anchor, FontWeight, WeakEntity};
+use gpui_kit::{Anchor, FontWeight};
 #[cfg(target_os = "macos")]
 use gpui_kit::{Menu, MenuItem, SystemMenuType, component::input::Redo};
 use std::path::Path;
@@ -43,6 +43,7 @@ pub fn menu_bar(cx: &mut App) {
         Menu::new(w.menu_file).items([
             MenuItem::action(bare(w.open), Open),
             line(),
+            MenuItem::action(bare(w.close_tab), CloseTab),
             MenuItem::action(w.close_window, CloseWindow),
             MenuItem::action(bare(w.save), Save),
             MenuItem::action(bare(w.form_save), SaveAs),

@@ -29,8 +29,8 @@ use std::path::PathBuf;
 const START: [f32; 2] = [960.0, 1000.0];
 const MIN: [f32; 2] = [480.0, 400.0];
 
-/// A window with its document, or an empty one.
-pub fn open_window(path: Option<PathBuf>, cx: &mut App) {
+/// A window with its files, or an empty one.
+pub fn open_window(files: Vec<PathBuf>, cx: &mut App) {
     // The identifier ties the window to velina.desktop, and so to its icon.
     #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
     let mut options = look::window_options("velina", "Velina", START, MIN, cx);
@@ -43,7 +43,7 @@ pub fn open_window(path: Option<PathBuf>, cx: &mut App) {
         if cfg!(target_os = "linux") && matches!(window.window_decorations(), Decorations::Server) {
             window.resize(size(px(START[0]), px(START[1])));
         }
-        cx.new(|cx| app::Velina::new(path, window, cx))
+        cx.new(|cx| app::Tabs::new(files, window, cx))
     });
     cx.spawn(async move |cx| {
         if let Err(e) = window.await {
@@ -62,8 +62,8 @@ pub fn quit(cx: &mut App) {
             // One already closed needs nothing.
             let _ = window.update(cx, |root, window, cx| {
                 let view = root.downcast::<Root>().ok().map(|root| root.read(cx).view().clone());
-                match view.and_then(|view| view.downcast::<app::Velina>().ok()) {
-                    Some(app) => app.update(cx, |app, cx| app.close(window, cx)),
+                match view.and_then(|view| view.downcast::<app::Tabs>().ok()) {
+                    Some(tabs) => tabs.update(cx, |tabs, cx| tabs.close_all(window, cx)),
                     None => window.remove_window(),
                 }
             });
@@ -90,24 +90,25 @@ fn file_of(address: &str) -> Option<PathBuf> {
     Some(<std::ffi::OsString as std::os::unix::ffi::OsStringExt>::from_vec(bytes).into())
 }
 
-/// Opens the files the Finder asks for: the first in a window with nothing in it, if there is one.
+/// Opens the files the Finder asks for, in the window in use if there is one.
 #[cfg(target_os = "macos")]
 fn open_files(files: Vec<PathBuf>, cx: &mut App) {
-    let free = cx.windows().into_iter().find_map(|window| {
-        let free = window.update(cx, |root, _, cx| {
+    let window = cx.active_window().or_else(|| cx.windows().into_iter().next());
+    let tabs = window.and_then(|window| {
+        let tabs = window.update(cx, |root, _, cx| {
             let view = root.downcast::<Root>().ok()?.read(cx).view().clone();
-            view.downcast::<app::Velina>().ok().filter(|app| app.read(cx).is_free())
+            view.downcast::<app::Tabs>().ok()
         });
-        Some((window, free.ok()??))
+        Some((window, tabs.ok()??))
     });
-    match free {
-        Some((window, app)) => {
+    match tabs {
+        Some((window, tabs)) => {
             // One closed in the meantime has nothing to show.
             let _ = window.update(cx, |_, window, cx| {
-                app.update(cx, |app, cx| app.take(files, window, cx))
+                tabs.update(cx, |tabs, cx| tabs.open(files, window, cx))
             });
         }
-        None => files.into_iter().for_each(|file| open_window(Some(file), cx)),
+        None => open_window(files, cx),
     }
     cx.activate(true);
 }
@@ -152,13 +153,7 @@ fn main() {
             }
         })
         .detach();
-        if files.is_empty() {
-            open_window(None, cx);
-        } else {
-            for file in files {
-                open_window(Some(file), cx);
-            }
-        }
+        open_window(files, cx);
         cx.activate(true);
     });
 }

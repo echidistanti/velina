@@ -77,6 +77,7 @@ words! {
     light_next
     text_size
     options
+    close_tab
     accent
     accents
     tabs
@@ -311,6 +312,7 @@ const IT: Words = Words {
     light_next: "Cambia luce",
     text_size: "Testi della finestra",
     options: "Opzioni",
+    close_tab: "Chiudi la scheda (Ctrl+W)",
     accent: "Colore",
     accents: "Ottanio Blu Viola Magenta Rosso Verde Grafite",
     tabs: "Apri i file in schede",
@@ -521,6 +523,7 @@ const EN: Words = Words {
     light_next: "Change light",
     text_size: "Window text",
     options: "Options",
+    close_tab: "Close the tab (Ctrl+W)",
     accent: "Colour",
     accents: "Teal Blue Violet Magenta Red Green Graphite",
     tabs: "Open files in tabs",
@@ -713,6 +716,6 @@ mod tests {
             [w.full_screen, w.present, w.close],
             ["Full screen (⌃⌘F)", "Presentation (⇧⌘F)", EN.close]
         );
-        assert_eq!(IT.on_mac().side, "Miniature, indice e note (⌥⌘S)");
+        assert_eq!(IT.on_mac().side, "Pagine, indice, note e segnalibri (⌥⌘S)");
     }
 }
