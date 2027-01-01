@@ -226,15 +226,18 @@ impl Picture {
                 cover: None,
             });
         }
-        let all = picture.to_rgba8();
+        Ok(Self::drawn(&picture.to_rgba8()))
+    }
+
+    pub fn drawn(all: &image::RgbaImage) -> Self {
         let cover: Vec<u8> = all.pixels().map(|p| p.0[3]).collect();
-        Ok(Self {
-            wide,
-            high,
+        Self {
+            wide: all.width(),
+            high: all.height(),
             colours: all.pixels().flat_map(|p| [p.0[0], p.0[1], p.0[2]]).collect(),
             jpeg: false,
             cover: cover.iter().any(|&a| a < 255).then_some(cover),
-        })
+        }
     }
 
     /// Writes it in the file, and says under what number.

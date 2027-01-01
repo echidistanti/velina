@@ -1,6 +1,7 @@
 //! Books in EPUB: set on pages here, as a PDF that lives only in the memory. From there on they are read, searched and
 //! printed as any other PDF, with no second way of showing text in the program.
 
+mod drawing;
 mod faces;
 mod set;
 
@@ -567,6 +568,50 @@ mod tests {
             assert!(ink.contains(said), "{said}: {ink}");
         }
         assert!(!ink.contains("0.996"), "{ink}");
+    }
+
+    #[test]
+    fn a_drawing_is_seen_in_its_file_and_among_the_words_but_opens_no_file_of_the_computer() {
+        let pixel = || {
+            let mut out = std::io::Cursor::new(Vec::new());
+            let blue = image::RgbaImage::from_pixel(4, 4, image::Rgba([0, 0, 255, 255]));
+            blue.write_to(&mut out, image::ImageFormat::Png).expect("written");
+            out.into_inner()
+        };
+        let (home, _) = book(&["x"], &[]);
+        let outside = home.path().join("outside.png");
+        std::fs::write(&outside, pixel()).expect("written");
+        let file = r#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20" fill="red"/></svg>"#;
+        // The short name for the links is said on the page, and not on the drawing.
+        let among = |address: &str| {
+            format!(
+                r#"<html xmlns="http://www.w3.org/1999/xhtml" xmlns:xlink="http://www.w3.org/1999/xlink"><body>
+                <p>Uno <img src="../a.svg"/></p><svg viewBox="0 0 40 40"><circle r="1"/><text>t</text>
+                <image xlink:href="{address}" width="40" height="40"/></svg></body></html>"#
+            )
+        };
+        let blue = |address: &str| {
+            let others: &[(&str, &[u8])] = &[("OEBPS/a.svg", file.as_bytes()), ("OEBPS/in.png", &pixel())];
+            let (_home, path) = book(&[&among(address)], others);
+            let pdf = open(&path).expect("read").expect("a book").pdf;
+            let cos = pdfcraft_cos::Document::open(std::sync::Arc::new(pdf)).expect("a PDF");
+            let page = pdfcraft_model::pages(&cos).swap_remove(0);
+            let with = cos.resolve(page.dict.get(b"Resources").expect("some"));
+            let pictures = with.as_dict().and_then(|with| with.get(b"XObject")).expect("some");
+            let pictures = cos.resolve(pictures);
+            let dots = |name: &[u8]| {
+                let picture = cos.resolve(pictures.as_dict().expect("a list").get(name).expect("a picture"));
+                let pdfcraft_cos::Object::Stream(picture) = picture.as_ref() else {
+                    panic!("no picture");
+                };
+                picture.decoded().expect("whole")
+            };
+            assert_eq!(dots(b"I0")[..3], [255, 0, 0]);
+            let second = dots(b"I1");
+            second[second.len() / 2..].starts_with(&[0, 0, 255])
+        };
+        assert!(blue("../in.png"));
+        assert!(!blue(&outside.to_string_lossy()));
     }
 
     #[test]

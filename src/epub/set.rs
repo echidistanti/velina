@@ -1,6 +1,7 @@
 //! Sets the chapters of a book on pages: one column of text in the Times that every PDF reader has, or in the
 //! typefaces of the book, with its pictures and its colours.
 
+use super::drawing::{self, Drawings};
 use super::faces::{Faces, family};
 use super::{Zip, bytes, first, is, place, text};
 use crate::notes::Picture;
@@ -183,6 +184,7 @@ pub struct Press {
     on: Vec<usize>,
     down: f64,
     pictures: Vec<ObjRef>,
+    drawings: Drawings,
     known: HashMap<String, Option<Shown>>,
     places: HashMap<String, (usize, f32)>,
     links: Vec<(usize, Vec<[f32; 4]>, Rc<str>)>,
@@ -218,6 +220,7 @@ impl Press {
             on: Vec::new(),
             down: 0.0,
             pictures: Vec::new(),
+            drawings: Drawings::default(),
             known: HashMap::new(),
             places: HashMap::new(),
             links: Vec::new(),
@@ -488,14 +491,28 @@ impl Press {
             return *known;
         }
         let read = bytes(zip, name).and_then(|bytes| Picture::read(bytes, true).ok());
-        let found = read.map(|picture| {
-            self.pictures.push(picture.put(&mut self.cos));
+        let found = match read {
             // As many points as the browsers give it.
-            let size = (f64::from(picture.wide) * 0.75, f64::from(picture.high) * 0.75);
-            (self.pictures.len() - 1, size)
-        });
+            Some(picture) => {
+                let size = (f64::from(picture.wide) * 0.75, f64::from(picture.high) * 0.75);
+                Some(self.keep(&picture, size))
+            }
+            None => text(zip, name)
+                .filter(|words| words.contains("<svg"))
+                .and_then(|words| self.drawing(zip, name, &words)),
+        };
         self.known.insert(name.to_owned(), found);
         found
+    }
+
+    fn drawing(&mut self, zip: &mut Zip, from: &str, words: &str) -> Option<Shown> {
+        let (picture, size) = self.drawings.draw(zip, from, words)?;
+        Some(self.keep(&picture, size))
+    }
+
+    fn keep(&mut self, picture: &Picture, size: (f64, f64)) -> Shown {
+        self.pictures.push(picture.put(&mut self.cos));
+        (self.pictures.len() - 1, size)
     }
 
     /// The hand a letter is written in, and how wide it is at the size of one point.
@@ -858,6 +875,14 @@ impl Flow<'_> {
                 self.picture(node, &asks, &style);
                 return;
             }
+            "svg" => {
+                if let Some(words) = drawing::alone(node) {
+                    if let Some(shown) = self.press.drawing(self.zip, self.name, &words) {
+                        self.show(shown, node, &asks);
+                    }
+                    return;
+                }
+            }
             "hr" => {
                 self.rows.push(Row {
                     high: BODY,
@@ -966,12 +991,16 @@ impl Flow<'_> {
         let Some(name) = address.map(|a| place(self.name, a.value())) else {
             return;
         };
-        let Some((ix, (w, h))) = self.press.picture(self.zip, &name) else {
+        let Some(shown) = self.press.picture(self.zip, &name) else {
             // At least what it was of.
             let words = node.attribute("alt").unwrap_or_default();
             self.pieces.push(Piece::Words(words.to_owned(), style.clone()));
             return;
         };
+        self.show(shown, node, asks);
+    }
+
+    fn show(&mut self, (ix, (w, h)): Shown, node: Node, asks: &Asks) {
         let asked = asks
             .wide
             .or_else(|| Some(f64::from(node.attribute("width")?.parse::<u16>().ok()?) * 0.75));

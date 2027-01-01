@@ -7698,6 +7698,7 @@ dependencies = [
  "pdfcraft-model",
  "pdfcraft-render",
  "rar-rs",
+ "resvg",
  "roxmltree",
  "serde",
  "serde_json",
