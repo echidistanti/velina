@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::document;
-use crate::look::{Accent, icon};
+use crate::look::{Accent, Mode, icon};
 use crate::memory::Settings;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::Undo;
@@ -223,7 +223,16 @@ impl Velina {
                         let tabs = PopupMenuItem::new(w.tabs)
                             .checked(now.tabs)
                             .on_click(move |_, _, cx| set(|s| s.tabs = !s.tabs, cx));
-                        let menu = menu.item(tabs).separator().label(w.accent);
+                        let menu = menu.item(tabs).separator().label(w.mode);
+                        let names = [w.mode_system, w.mode_light, w.mode_dark];
+                        let menu = Mode::ALL.into_iter().zip(names).fold(menu, |menu, (mode, name)| {
+                            menu.item(
+                                PopupMenuItem::new(name)
+                                    .checked(mode == now.mode)
+                                    .on_click(move |_, _, cx| set(|s| s.mode = mode, cx)),
+                            )
+                        });
+                        let menu = menu.separator().label(w.accent);
                         Accent::ALL
                             .into_iter()
                             .zip(w.accents.split(' '))

@@ -78,6 +78,10 @@ words! {
     text_size
     options
     close_tab
+    mode
+    mode_system
+    mode_light
+    mode_dark
     accent
     accents
     tabs
@@ -313,6 +317,10 @@ const IT: Words = Words {
     text_size: "Testi della finestra",
     options: "Opzioni",
     close_tab: "Chiudi la scheda (Ctrl+W)",
+    mode: "Aspetto",
+    mode_system: "Sistema",
+    mode_light: "Chiaro",
+    mode_dark: "Scuro",
     accent: "Colore",
     accents: "Ottanio Blu Viola Magenta Rosso Verde Grafite",
     tabs: "Apri i file in schede",
@@ -524,6 +532,10 @@ const EN: Words = Words {
     text_size: "Window text",
     options: "Options",
     close_tab: "Close the tab (Ctrl+W)",
+    mode: "Appearance",
+    mode_system: "System",
+    mode_light: "Light",
+    mode_dark: "Dark",
     accent: "Colour",
     accents: "Teal Blue Violet Magenta Red Green Graphite",
     tabs: "Open files in tabs",
