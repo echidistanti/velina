@@ -1,6 +1,7 @@
-//! Sets the chapters of a book on pages: one column of text in the Times that every PDF reader has, with its pictures. Of
-//! the style sheets it takes what changes how one reads, and leaves the colours and the typefaces.
+//! Sets the chapters of a book on pages: one column of text in the Times that every PDF reader has, or in the
+//! typefaces of the book, with its pictures and its colours.
 
+use super::faces::{Faces, family};
 use super::{Zip, bytes, first, is, place, text};
 use crate::notes::Picture;
 use crate::sheets::dict;
@@ -11,6 +12,7 @@ use roxmltree::{Document as Xml, Node};
 use simplecss::{AttributeOperator, Declaration, DeclarationTokenizer, PseudoClass, StyleSheet};
 use std::collections::HashMap;
 use std::rc::Rc;
+use svgtypes::Color;
 
 /// A page, in points, and the white around the text: near to those of a novel, with some sixty letters to a line.
 const PAGE: (f64, f64) = (432.0, 648.0);
@@ -35,8 +37,11 @@ const FACES: [Std14; 8] = [
     Std14::CourierOblique,
     Std14::CourierBoldOblique,
 ];
-/// For the letters those do not have, such as the Greek ones.
+/// For the letters those do not have, such as the Greek ones. The typefaces of the book come after this.
 const OTHER: usize = FACES.len();
+const LINK: u32 = 0x0d4099;
+/// How far a box with a colour of its own goes around what is in it.
+const PAD: f64 = 5.0;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Way {
@@ -52,6 +57,12 @@ struct Style {
     bold: bool,
     italic: bool,
     typed: bool,
+    /// The typeface of the book it is in, and the hand that is, once it is looked for.
+    family: Option<Rc<str>>,
+    hand: Option<usize>,
+    colour: u32,
+    /// What it is written on.
+    ground: u32,
     /// Spaces and lines count as they are written.
     kept: bool,
     /// How much it is over the line, for the numbers of the notes.
@@ -75,6 +86,7 @@ struct Asks {
     fresh: bool,
     wide: Option<f64>,
     block: Option<bool>,
+    back: Option<u32>,
 }
 
 enum Piece {
@@ -89,6 +101,7 @@ struct Run {
     face: usize,
     size: f64,
     rise: f64,
+    colour: u32,
     link: Option<Rc<str>>,
     words: String,
     wide: f64,
@@ -96,7 +109,8 @@ struct Run {
 
 impl Run {
     fn goes_with(&self, other: &Self) -> bool {
-        self.face == other.face && self.size == other.size && self.rise == other.rise && self.link == other.link
+        let hand = |run: &Self| (run.face, run.size, run.rise, run.colour);
+        hand(self) == hand(other) && self.link == other.link
     }
 }
 
@@ -125,10 +139,23 @@ struct Ink {
     what: What,
 }
 
+/// A colour behind a row, or a part of it: how far down it begins, and how high it is.
+#[derive(Clone)]
+struct Fill {
+    x: f64,
+    wide: f64,
+    down: f64,
+    /// None for as high as the row.
+    high: Option<f64>,
+    colour: u32,
+}
+
 /// A line of text, or anything that stays whole on a page.
 #[derive(Default)]
 struct Row {
     high: f64,
+    /// The ones behind first.
+    fills: Vec<Fill>,
     ink: Vec<Ink>,
     names: Vec<String>,
     /// Only white: at the top of a page it is left out.
@@ -148,7 +175,8 @@ pub struct Press {
     tree: ObjRef,
     fonts: ObjRef,
     faces: Dict,
-    other: Option<(Vec<u8>, Metrics)>,
+    own: Faces,
+    other: Option<(String, Metrics)>,
     kids: Vec<Object>,
     /// The page being set: what is on it, its pictures, and how full it is.
     ink: Vec<u8>,
@@ -165,7 +193,7 @@ pub struct Press {
 }
 
 impl Press {
-    pub fn new() -> Result<Self, String> {
+    pub fn new(own: Faces) -> Result<Self, String> {
         let mut cos = Cos::new_empty();
         let (tree, fonts) = (cos.add(Object::Null), cos.add(Object::Null));
         let mut faces = Dict::new();
@@ -183,6 +211,7 @@ impl Press {
             tree,
             fonts,
             faces,
+            own,
             other: None,
             kids: Vec::new(),
             ink: Vec::new(),
@@ -205,6 +234,7 @@ impl Press {
                 && !sheets.contains_key(&sheet)
             {
                 let words = text(zip, &sheet).unwrap_or_default();
+                self.own.read(&words, &sheet);
                 sheets.insert(sheet, words);
             }
         }
@@ -216,7 +246,9 @@ impl Press {
                     .and_then(|address| sheets.get(&place(name, address)));
                 rules.parse_more(sheet.map_or("", String::as_str));
             } else if is(&node, "style") {
-                rules.parse_more(node.text().unwrap_or_default());
+                let words = node.text().unwrap_or_default();
+                self.own.read(words, name);
+                rules.parse_more(words);
             }
         }
         // Most of a style sheet is about what is not taken from it, and every rule is held against every element.
@@ -246,6 +278,10 @@ impl Press {
             bold: false,
             italic: false,
             typed: false,
+            family: None,
+            hand: None,
+            colour: 0,
+            ground: 0xffffff,
             kept: false,
             rise: 0.0,
             way: Way::Left,
@@ -264,6 +300,7 @@ impl Press {
             let row = &rows[ix];
             if row.white {
                 if self.down > 0.0 {
+                    self.fill(row);
                     self.down += row.high;
                 }
                 continue;
@@ -286,10 +323,30 @@ impl Press {
                 let at = (page, (top / PAGE.1) as f32);
                 self.places.entry(name.clone()).or_insert(at);
             }
+            self.fill(row);
             for ink in &row.ink {
                 self.draw(ink, page, top, row.high);
             }
             self.down += row.high;
+        }
+    }
+
+    fn fill(&mut self, row: &Row) {
+        for Fill {
+            x,
+            wide,
+            down,
+            high,
+            colour,
+        } in &row.fills
+        {
+            let top = self.down + down;
+            // A little more, or a thread of light would be seen between one row and the next.
+            let high = (high.unwrap_or(row.high) + 0.3).min(ROOM.1 + PAD - top);
+            let (x, y) = (AROUND.0 + x, PAGE.1 - AROUND.1 - top - high);
+            let colour = ink(*colour);
+            self.ink
+                .extend(format!("{colour} rg {x:.2} {y:.2} {wide:.2} {high:.2} re f\n").bytes());
         }
     }
 
@@ -308,29 +365,39 @@ impl Press {
                 }
             }
             What::Words(run, more) => {
-                let colour = if run.link.is_some() { "0.05 0.25 0.6 rg" } else { "0 g" };
-                let (font, words) = if run.face == OTHER {
+                let colour = self::ink(run.colour);
+                let (font, words, fat, leans) = if run.face > OTHER {
+                    let (name, words, fat, leans) = self.own.write(run.face - OTHER - 1, &run.words);
+                    (name.to_owned(), words, fat, leans)
+                } else if run.face == OTHER {
                     let Some((name, letters)) = self.other() else {
                         return;
                     };
-                    let hex = letters.encode(&run.words).unwrap_or_default();
-                    let hex: String = hex.iter().map(|byte| format!("{byte:02x}")).collect();
                     (
-                        String::from_utf8_lossy(name).into_owned(),
-                        format!("<{hex}>").into_bytes(),
+                        name.clone(),
+                        letters.encode(&run.words).unwrap_or_default(),
+                        false,
+                        false,
                     )
                 } else {
-                    let bytes: Vec<u8> = run.words.chars().filter_map(win_ansi_byte).collect();
-                    (format!("F{}", run.face), literal(&bytes))
+                    let words = run.words.chars().filter_map(win_ansi_byte).collect();
+                    (format!("F{}", run.face), words, false, false)
+                };
+                // Bold is a line around the letters, for a typeface that has no bold of its own.
+                let line = if fat {
+                    format!("{colour} RG {:.2} w 2 Tr ", run.size * 0.03)
+                } else {
+                    String::new()
                 };
                 let set = format!(
-                    "BT {colour} /{font} {:.2} Tf {more:.3} Tw {x:.2} {:.2} Td ",
+                    "BT {colour} rg {line}/{font} {:.2} Tf {more:.3} Tw 1 0 {} 1 {x:.2} {:.2} Tm ",
                     run.size,
+                    if leans { 0.21 } else { 0.0 },
                     y + run.rise
                 );
                 self.ink.extend(set.bytes());
-                self.ink.extend(words);
-                self.ink.extend(b" Tj ET\n");
+                self.ink.extend(literal(&words));
+                self.ink.extend(if fat { &b" Tj 0 Tr ET\n"[..] } else { b" Tj ET\n" });
                 if let Some(link) = &run.link {
                     let spaces = run.words.matches(' ').count() as f64;
                     let part = [x, top, x + run.wide + spaces * more, top + high].map(|side| side as f32);
@@ -345,15 +412,12 @@ impl Press {
     }
 
     /// The typeface for the other letters, put in the book only once one is met.
-    fn other(&mut self) -> Option<&(Vec<u8>, Metrics)> {
+    fn other(&mut self) -> Option<&(String, Metrics)> {
         if self.other.is_none() {
-            let mut fonts = Dict::new();
-            let name = embedding::embed(&mut self.cos, &mut fonts, INTER_REGULAR, "Inter").ok()?;
-            let font = fonts.get(name.as_bytes())?.clone();
-            let about = self.cos.resolve(&font).as_dict()?.clone();
+            let name = embedding::embed(&mut self.cos, &mut self.faces, INTER_REGULAR, "Inter").ok()?;
+            let about = self.cos.resolve(self.faces.get(name.as_bytes())?).as_dict()?.clone();
             let letters = Metrics::from_dict(&self.cos, &about);
-            self.faces.set(name.clone().into_bytes(), font);
-            self.other = Some((name.into_bytes(), letters));
+            self.other = Some((name, letters));
         }
         self.other.as_ref()
     }
@@ -438,6 +502,11 @@ impl Press {
     fn letter(&mut self, c: char, style: &Style) -> (usize, char, f64) {
         let face = usize::from(style.bold) + 2 * usize::from(style.italic) + 4 * usize::from(style.typed);
         self.missing.1 += 1;
+        if let Some(hand) = style.hand
+            && let Some(wide) = self.own.wide(hand, c)
+        {
+            return (OTHER + 1 + hand, c, wide);
+        }
         let plain = |c, byte| (face, c, FACES[face].width(byte) / 1000.0);
         if let Some(byte) = win_ansi_byte(c) {
             return plain(c, byte);
@@ -472,7 +541,10 @@ impl Press {
 
 /// What is taken from the style sheets.
 const TAKEN: &[&str] = &[
+    "background",
+    "background-color",
     "break-before",
+    "color",
     "display",
     "font-family",
     "font-size",
@@ -541,6 +613,33 @@ fn length(said: &str, em: f64, whole: f64) -> Option<f64> {
     Some(many * one)
 }
 
+/// As a page has it.
+fn ink(colour: u32) -> String {
+    let [_, r, g, b] = colour.to_be_bytes();
+    let part = |byte: u8| f64::from(byte) / 255.0;
+    format!("{:.3} {:.3} {:.3}", part(r), part(g), part(b))
+}
+
+/// None for what is not a colour, or is nearly not there.
+fn colour(said: &str) -> Option<u32> {
+    let c: Color = said.trim().parse().ok()?;
+    (c.alpha >= 128).then(|| u32::from_be_bytes([0, c.red, c.green, c.blue]))
+}
+
+/// The colour, or the black or white that can be read on that ground if it cannot.
+fn seen(colour: u32, ground: u32) -> u32 {
+    let light = |colour: u32| {
+        let [_, r, g, b] = colour.to_be_bytes().map(|byte| (f64::from(byte) / 255.0).powf(2.2));
+        0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05
+    };
+    let (a, b) = (light(colour), light(ground));
+    match a.max(b) / a.min(b) {
+        3.0.. => colour,
+        _ if b > 0.23 => 0,
+        _ => 0xffffff,
+    }
+}
+
 fn size(said: &str, around: f64) -> Option<f64> {
     let size = match said.trim() {
         "xx-small" => BODY * 0.6,
@@ -602,7 +701,7 @@ impl Flow<'_> {
             "p" | "ul" | "ol" | "dl" | "figure" | "table" => (asks.above, asks.below) = (style.size, style.size),
             "pre" => {
                 (asks.above, asks.below) = (style.size, style.size);
-                (style.typed, style.kept, style.way) = (true, true, Way::Left);
+                (style.typed, style.kept, style.way, style.family) = (true, true, Way::Left, None);
                 style.size *= 0.85;
             }
             "blockquote" => {
@@ -612,7 +711,7 @@ impl Flow<'_> {
             "dd" => asks.left = 2.0 * style.size,
             "b" | "strong" | "th" | "dt" => style.bold = true,
             "i" | "em" | "cite" | "dfn" | "var" | "address" => style.italic = true,
-            "code" | "kbd" | "samp" | "tt" => (style.typed, style.size) = (true, style.size * 0.9),
+            "code" | "kbd" | "samp" | "tt" => (style.typed, style.size, style.family) = (true, style.size * 0.9, None),
             "small" => style.size *= 0.85,
             "sup" => (style.rise, style.size) = (style.rise + style.size * 0.35, style.size * 0.7),
             "sub" => (style.rise, style.size) = (style.rise - style.size * 0.15, style.size * 0.7),
@@ -628,7 +727,9 @@ impl Flow<'_> {
                     Some((how, _)) if how.chars().all(|c| c.is_ascii_alphabetic()) => to.to_owned(),
                     _ => place(self.name, to),
                 };
-                style.link = to.map(|to| whole(to).into()).or(style.link);
+                if let Some(to) = to {
+                    (style.link, style.colour) = (Some(whole(to).into()), LINK);
+                }
             }
             _ => {}
         }
@@ -649,6 +750,9 @@ impl Flow<'_> {
         for Declaration { name, value, .. } in said {
             let value = value.trim();
             if value == "inherit" {
+                if name == "color" {
+                    style.colour = around.colour;
+                }
                 continue;
             }
             let long = || length(value, em, wide);
@@ -665,7 +769,24 @@ impl Flow<'_> {
                     let heavy = value.parse::<u32>().is_ok_and(|weight| weight >= 600);
                     style.bold = heavy || matches!(value, "bold" | "bolder");
                 }
-                "font-family" => style.typed = value.to_ascii_lowercase().contains("mono"),
+                "color" => style.colour = colour(value).unwrap_or(style.colour),
+                "background-color" => asks.back = colour(value),
+                // With a picture, or with other things that are not taken.
+                "background" => asks.back = colour(value).or_else(|| value.split_whitespace().find_map(colour)),
+                "font-family" => {
+                    (style.typed, style.family) = (false, None);
+                    // The first there is: besides those of the book, only the two of every PDF reader.
+                    for name in value.split(',').map(family) {
+                        if self.press.own.knows(&name) {
+                            style.family = Some(name.into());
+                            break;
+                        }
+                        if name.contains("mono") {
+                            style.typed = true;
+                            break;
+                        }
+                    }
+                }
                 "text-align" => match value {
                     "center" => style.way = Way::Middle,
                     "right" | "end" => style.way = Way::Right,
@@ -702,6 +823,12 @@ impl Flow<'_> {
                 _ => {}
             }
         }
+        // The page stays white, for the light the reader chooses to change; and of a part of a line only the letters
+        // have their colour.
+        let block = asks.block.unwrap_or(BLOCKS.contains(&tag)) || ROWS.contains(&tag);
+        asks.back = asks.back.filter(|_| inner && block);
+        style.ground = asks.back.unwrap_or(style.ground);
+        style.colour = seen(style.colour, style.ground);
         (style, asks)
     }
 
@@ -755,6 +882,7 @@ impl Flow<'_> {
             let left = asks.left.clamp(0.0, (self.wide - 120.0).max(0.0));
             let right = asks.right.clamp(0.0, (self.wide - left - 120.0).max(0.0));
             (self.x, self.wide) = (self.x + left, self.wide - left - right);
+            let begun = self.rows.len();
             match tag {
                 "table" => self.table(node, &style),
                 "li" => {
@@ -764,6 +892,10 @@ impl Flow<'_> {
                 _ => self.children(node, &style),
             }
             self.flush(&style);
+            // That of a cell is as high as its row: `table` sees to it.
+            if let Some(colour) = asks.back.filter(|_| !matches!(tag, "td" | "th")) {
+                self.boxed(begun, colour);
+            }
             (self.x, self.wide) = was;
             self.white(asks.below);
         } else {
@@ -780,6 +912,38 @@ impl Flow<'_> {
                 self.pieces.push(Piece::Words(words.to_owned(), style.clone()));
             }
         }
+    }
+
+    /// Puts a colour behind the rows from there on, with some room around them. The white at the two ends stays out.
+    fn boxed(&mut self, begun: usize, colour: u32) {
+        let mut rows = self.rows.split_off(begun);
+        let Some(last) = rows.iter().rposition(|row| !row.white) else {
+            self.rows.extend(rows);
+            return;
+        };
+        let first = rows.iter().position(|row| !row.white).unwrap_or(0);
+        let after = rows.split_off(last + 1);
+        let high = |rows: &[Row]| rows.iter().map(|row| row.high).fold(0.0, f64::max);
+        self.white(high(&rows[..first]));
+        let pad = || Row {
+            high: PAD,
+            ..Default::default()
+        };
+        let fill = Fill {
+            x: self.x - PAD,
+            wide: self.wide + 2.0 * PAD,
+            down: 0.0,
+            high: None,
+            colour,
+        };
+        let inside = std::iter::once(pad())
+            .chain(rows.into_iter().skip(first))
+            .chain([pad()]);
+        self.rows.extend(inside.map(|mut row| {
+            row.fills.insert(0, fill.clone());
+            row
+        }));
+        self.white(high(&after));
     }
 
     /// Of two whites one after the other, the taller is enough.
@@ -818,12 +982,15 @@ impl Flow<'_> {
 
     /// The columns are as wide as what is in them asks for, and a row stays whole unless it is taller than a page.
     fn table(&mut self, node: Node, style: &Style) {
-        let rows: Vec<Vec<Node>> = node
+        let rows: Vec<(Node, Vec<Node>)> = node
             .descendants()
             .filter(|row| is(row, "tr") && row.ancestors().skip(1).find(|up| is(up, "table")) == Some(node))
-            .map(|row| row.children().filter(|cell| is(cell, "td") || is(cell, "th")).collect())
+            .map(|row| {
+                let cells = row.children().filter(|cell| is(cell, "td") || is(cell, "th"));
+                (row, cells.collect())
+            })
             .collect();
-        let many = rows.iter().map(Vec::len).max().unwrap_or(0);
+        let many = rows.iter().map(|(_, cells)| cells.len()).max().unwrap_or(0);
         if let Some(title) = node.children().find(|node| is(node, "caption")) {
             self.element(title, style);
             self.flush(style);
@@ -836,7 +1003,7 @@ impl Flow<'_> {
         let asks: Vec<(f64, f64)> = (0..many)
             .map(|ix| {
                 let (mut most, mut long) = (6, 1);
-                for cell in rows.iter().filter_map(|row| row.get(ix)) {
+                for cell in rows.iter().filter_map(|(_, cells)| cells.get(ix)) {
                     let words: String = cell
                         .descendants()
                         .filter_map(|n| n.text().filter(|_| n.is_text()))
@@ -849,10 +1016,25 @@ impl Flow<'_> {
             .collect();
         let (whole, least) = asks.iter().fold((0.0, 0.0), |sum, ask| (sum.0 + ask.0, sum.1 + ask.1));
         let spare = (self.wide - least).max(0.0);
-        for row in rows {
+        for (row, cells) in rows {
+            // How the row is written, and the part of the table it is in.
+            let mut up: Vec<Node> = row.ancestors().take_while(|up| *up != node).collect();
+            up.reverse();
+            let (style, back) = up.into_iter().fold((style.clone(), None), |(style, back), node| {
+                let (style, asks) = self.style(node, &style);
+                (style, asks.back.or(back))
+            });
+            let style = &style;
             let (mut out, mut x, mut tall) = (Row::default(), self.x, Vec::new());
-            for (cell, (most, long)) in row.into_iter().zip(&asks) {
+            for (cell, (most, long)) in cells.into_iter().zip(&asks) {
                 let wide = long * (self.wide / least).min(1.0) + spare * most / whole;
+                let fill = self.style(cell, style).1.back.or(back).map(|colour| Fill {
+                    x: x - gap * 0.5,
+                    wide,
+                    down: 0.0,
+                    high: None,
+                    colour,
+                });
                 let mut flow = Flow {
                     press: &mut *self.press,
                     zip: &mut *self.zip,
@@ -868,21 +1050,32 @@ impl Flow<'_> {
                 };
                 flow.element(cell, style);
                 flow.flush(style);
-                tall.push(flow.done());
+                tall.push((fill, flow.done()));
                 x += wide;
             }
-            let high = |rows: &Vec<Row>| rows.iter().map(|row| row.high).sum::<f64>();
+            let high = |(_, rows): &(Option<Fill>, Vec<Row>)| rows.iter().map(|row| row.high).sum::<f64>();
             let most = tall.iter().map(high).fold(0.0, f64::max);
             if most + 4.0 > ROOM.1 {
                 // One cell under the other, or it would not be seen whole.
-                self.rows.extend(tall.into_iter().flatten());
+                for (fill, rows) in tall {
+                    self.rows.extend(rows.into_iter().map(|mut row| {
+                        row.fills.splice(0..0, fill.clone());
+                        row
+                    }));
+                }
                 continue;
             }
             out.high = most + 4.0;
-            for cell in tall {
+            for (fill, cell) in tall {
+                out.fills.extend(fill);
                 let mut down = 2.0;
                 for row in cell {
                     out.names.extend(row.names);
+                    out.fills.extend(row.fills.into_iter().map(|fill| Fill {
+                        down: fill.down + down,
+                        high: fill.high.or(Some(row.high)),
+                        ..fill
+                    }));
                     out.ink.extend(row.ink.into_iter().map(|ink| Ink {
                         foot: ink.foot + down,
                         ..ink
@@ -951,6 +1144,11 @@ impl Flow<'_> {
                 }
                 Piece::Words(words, style) => (words, style),
             };
+            let hand = style.family.as_ref().and_then(|family| {
+                let Press { own, cos, faces, .. } = &mut *self.press;
+                own.hand(self.zip, cos, faces, family, (style.bold, style.italic))
+            });
+            let style = Style { hand, ..style };
             for c in words.chars() {
                 // What tells where a word may be cut is not seen, and no word is cut here.
                 if matches!(c, '\u{ad}' | '\u{200b}'..='\u{200f}' | '\u{2060}' | '\u{feff}' | '\r') {
@@ -990,6 +1188,7 @@ impl Flow<'_> {
                     face,
                     size: style.size,
                     rise: style.rise,
+                    colour: style.colour,
                     link: style.link.clone(),
                     words: c.to_string(),
                     wide,
@@ -1025,6 +1224,7 @@ impl Flow<'_> {
             face: 0,
             size: BODY,
             rise: 0.0,
+            colour: 0,
             link: None,
             words: String::new(),
             wide: 0.0,
@@ -1070,6 +1270,7 @@ impl Flow<'_> {
                         words: marker,
                         wide,
                         size: style.size,
+                        colour: style.colour,
                         ..self.blank()
                     },
                     0.0,
@@ -1092,7 +1293,7 @@ impl Flow<'_> {
                 if space > 0.0 {
                     // The space is written too, if it is of a face that widens it: the text is copied better.
                     match ink.last_mut().map(|ink| &mut ink.what) {
-                        Some(What::Words(last, _)) if joined && last.face != OTHER => {
+                        Some(What::Words(last, _)) if joined && last.face < OTHER => {
                             last.words.push(' ');
                             last.wide += space;
                         }
@@ -1126,6 +1327,9 @@ impl Flow<'_> {
         });
     }
 }
+
+/// The parts of a table, which ask for nothing around them.
+const ROWS: &[&str] = &["tbody", "tfoot", "thead", "tr"];
 
 const BLOCKS: &[&str] = &[
     "address",

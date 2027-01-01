@@ -22,9 +22,11 @@ pdfcraft-forms = { git = "https://github.com/storytold/pdfcraft", rev = "58b8651
 pdfcraft-model = { git = "https://github.com/storytold/pdfcraft", rev = "58b865115e42fe941dddc5390461ee21bd1e87f5" }
 pdfcraft-render = { git = "https://github.com/storytold/pdfcraft", rev = "58b865115e42fe941dddc5390461ee21bd1e87f5" }
 rar-rs = "0.25.0"
-# For the books: both are in the program already, for its icons.
+# For the books: they are all in the program already, for its icons and for the comics.
 roxmltree = "0.21.3"
+sha1 = "0.11.0"
 simplecss = "0.2.2"
+svgtypes = "0.16.2"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 tempfile = "3.27.0"

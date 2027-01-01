@@ -1,11 +1,13 @@
 //! Books in EPUB: set on pages here, as a PDF that lives only in the memory. From there on they are read, searched and
 //! printed as any other PDF, with no second way of showing text in the program.
 
+mod faces;
 mod set;
 
 use crate::comic;
 use crate::links::{self, Goal, Link};
 use crate::outline::Entry;
+use faces::{ADOBE, Faces, IDPF};
 use roxmltree::{Document as Xml, Node, ParsingOptions};
 use set::Press;
 use std::collections::HashMap;
@@ -36,6 +38,8 @@ struct About {
     chapters: Vec<String>,
     contents: Option<String>,
     cover: Option<String>,
+    /// The name it has in the world.
+    id: String,
 }
 
 /// None if the file is not a book, and may be something else.
@@ -181,16 +185,20 @@ fn about(zip: &mut Zip) -> Result<About, String> {
         .descendants()
         .find(|node| is(node, "meta") && node.attribute("name") == Some("cover"))
         .and_then(|node| items.get(node.attribute("content")?));
+    let id = package.root_element().attribute("unique-identifier");
+    let id = package
+        .descendants()
+        .find(|node| is(node, "identifier") && id.is_some() && node.attribute("id") == id);
     Ok(About {
+        id: id.and_then(|node| node.text()).unwrap_or_default().to_owned(),
         chapters: chapters.collect(),
         contents: with("nav").or_else(|| items.get(spine.attribute("toc")?).and_then(file)),
         cover: with("cover-image").or_else(|| old.and_then(file)),
     })
 }
 
-/// Whether the text itself is locked: many books only have their typefaces disguised, which are not used here.
+/// Whether the text itself is locked: many books only have their typefaces disguised, and how is no secret.
 fn locked(zip: &mut Zip) -> bool {
-    const FACES: [&str; 2] = ["http://www.idpf.org/2008/embedding", "http://ns.adobe.com/pdf/enc#RC"];
     let Some(said) = text(zip, "META-INF/encryption.xml") else {
         return false;
     };
@@ -198,7 +206,7 @@ fn locked(zip: &mut Zip) -> bool {
         xml.descendants()
             .filter(|node| is(node, "EncryptedData"))
             .filter_map(|node| first(node, "EncryptionMethod")?.attribute("Algorithm"))
-            .any(|way| !FACES.contains(&way))
+            .any(|way| ![IDPF, ADOBE].contains(&way))
     })
 }
 
@@ -207,7 +215,7 @@ fn make(zip: &mut Zip) -> Result<Book, String> {
         return Err(LOCKED.into());
     }
     let about = about(zip)?;
-    let mut press = Press::new()?;
+    let mut press = Press::new(Faces::new(zip, &about.id))?;
     let mut sheets: HashMap<String, String> = HashMap::new();
     for chapter in &about.chapters {
         // One that is missing takes only itself.
@@ -507,6 +515,58 @@ mod tests {
             let pdf = open(&path).expect("read").expect("a book").pdf;
             assert!(page_text(&pdf, 0).contains("nascosto"), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_book_keeps_its_typefaces_and_its_colours() {
+        let sheet = "@font-face { font-family: Own; src: url(../f/own.ttf) } p { font-family: Own, serif }
+            @font-face { font-family: Lost; src: url(../f/lost.ttf) } h1 { font-family: Lost; color: #ff0000 }
+            .box { background: navy; color: white } .pale { color: #fefefe }";
+        let chapter = "<html><head><link rel='stylesheet' href='../css/a.css'/></head><body><h1>Uno</h1>
+            <p>Due <b>tre</b></p><div class='box'>quattro</div><p class='pale'>cinque</p></body></html>";
+        let lock = format!(
+            "<encryption><EncryptedData><EncryptionMethod Algorithm='{IDPF}'/><CipherData><CipherReference \
+             URI='OEBPS/f/own.ttf'/></CipherData></EncryptedData></encryption>"
+        );
+        // Disguised with the digest of nothing, as this book has no name.
+        let mut font = pdfcraft_fonts::INTER_REGULAR.to_vec();
+        let key = <sha1::Sha1 as sha1::Digest>::digest(b"");
+        font.iter_mut()
+            .take(1040)
+            .zip(key.iter().cycle())
+            .for_each(|(byte, key)| *byte ^= key);
+        let others: &[(&str, &[u8])] = &[
+            ("OEBPS/css/a.css", sheet.as_bytes()),
+            ("OEBPS/f/own.ttf", &font),
+            ("OEBPS/f/lost.ttf", b"not a typeface"),
+            ("META-INF/encryption.xml", lock.as_bytes()),
+        ];
+        let (_home, path) = book(&[chapter], others);
+        let pdf = open(&path).expect("read").expect("a book").pdf;
+        let text = page_text(&pdf, 0);
+        assert!(
+            ["Uno", "Due tre", "quattro", "cinque"].iter().all(|w| text.contains(w)),
+            "{text}"
+        );
+        let cos = pdfcraft_cos::Document::open(std::sync::Arc::new(pdf)).expect("a PDF");
+        let page = pdfcraft_model::pages(&cos).swap_remove(0);
+        let on_it = cos.resolve(page.dict.get(b"Contents").expect("it has some"));
+        let pdfcraft_cos::Object::Stream(on_it) = on_it.as_ref() else {
+            panic!("no stream");
+        };
+        let ink = String::from_utf8_lossy(&on_it.decoded().expect("whole")).into_owned();
+        // The own face, also made bold; the red title in the Times; white on blue; black for what would not be seen.
+        for said in [
+            "/PCFull0 11.50 Tf",
+            "2 Tr",
+            "1.000 0.000 0.000 rg /F1",
+            "0.000 0.000 0.502 rg",
+            "re f",
+            "1.000 1.000 1.000 rg /F0",
+        ] {
+            assert!(ink.contains(said), "{said}: {ink}");
+        }
+        assert!(!ink.contains("0.996"), "{ink}");
     }
 
     #[test]
