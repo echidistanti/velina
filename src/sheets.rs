@@ -159,7 +159,7 @@ pub fn range(typed: &str, count: usize) -> Result<Vec<usize>, Wrong> {
     Ok(pages)
 }
 
-fn dict<const N: usize>(entries: [(&str, Object); N]) -> Dict {
+pub fn dict<const N: usize>(entries: [(&str, Object); N]) -> Dict {
     let mut out = Dict::new();
     for (key, value) in entries {
         out.set(key.as_bytes().to_vec(), value);

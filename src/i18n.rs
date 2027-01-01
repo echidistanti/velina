@@ -73,6 +73,8 @@ words! {
     told_full
     told_alone
     unreadable
+    book_locked
+    book_letters
     cancel
     form_save
     form_save_short
@@ -246,7 +248,7 @@ const IT: Words = Words {
     maximize: "Ingrandisci",
     restore: "Ripristina",
     close: "Chiudi",
-    empty: "Trascina qui un PDF o un fumetto",
+    empty: "Trascina qui un PDF, un libro o un fumetto",
     drop: "Lascia per aprire",
     loading: "Apertura…",
     locked: "Questo PDF è protetto",
@@ -293,7 +295,9 @@ const IT: Words = Words {
     scroll_bar: "Posizione nel documento",
     told_full: "Ancora F11 per la sola pagina, Esc per uscire",
     told_alone: "Frecce per sfogliare, Esc per uscire",
-    unreadable: "Non riesco a leggere questo file. Velina apre PDF, CBZ e CBR.",
+    unreadable: "Non riesco a leggere questo file. Velina apre PDF, EPUB, CBZ e CBR.",
+    book_locked: "Questo libro è protetto: si apre solo con il programma di chi l’ha venduto",
+    book_letters: "Questo libro è scritto in lettere che Velina non sa ancora comporre",
     cancel: "Annulla",
     form_save: "Salva con nome (Ctrl+Shift+S)",
     form_save_short: "Salva con nome",
@@ -443,7 +447,7 @@ const EN: Words = Words {
     maximize: "Maximize",
     restore: "Restore",
     close: "Close",
-    empty: "Drop a PDF or a comic here",
+    empty: "Drop a PDF, a book or a comic here",
     drop: "Drop to open",
     loading: "Opening…",
     locked: "This PDF is protected",
@@ -490,7 +494,9 @@ const EN: Words = Words {
     scroll_bar: "Place in the document",
     told_full: "F11 again for the page alone, Esc to leave",
     told_alone: "Arrows turn the pages, Esc leaves",
-    unreadable: "This file cannot be read. Velina opens PDF, CBZ and CBR.",
+    unreadable: "This file cannot be read. Velina opens PDF, EPUB, CBZ and CBR.",
+    book_locked: "This book is protected: only the program of who sold it can open it",
+    book_letters: "This book is written in letters Velina cannot set yet",
     cancel: "Cancel",
     form_save: "Save as (Ctrl+Shift+S)",
     form_save_short: "Save as",

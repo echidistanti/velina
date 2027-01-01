@@ -423,7 +423,7 @@ fn size(bytes: &[u8]) -> Option<(u32, u32)> {
     (w > 0 && h > 0).then_some((w, h))
 }
 
-fn draw(bytes: &[u8], width: u32) -> Option<(RgbaImage, (u32, u32))> {
+pub fn draw(bytes: &[u8], width: u32) -> Option<(RgbaImage, (u32, u32))> {
     let (decoder, turn) = decoder(bytes)?;
     let mut picture = DynamicImage::from_decoder(decoder).ok()?;
     picture.apply_orientation(turn);

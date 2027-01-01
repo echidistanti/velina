@@ -7683,7 +7683,7 @@ dependencies = [
 
 [[package]]
 name = "velina"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "async-channel",
  "dirs 7.0.0",
@@ -7693,12 +7693,15 @@ dependencies = [
  "libc",
  "pdfcraft-annot",
  "pdfcraft-cos",
+ "pdfcraft-fonts",
  "pdfcraft-forms",
  "pdfcraft-model",
  "pdfcraft-render",
  "rar-rs",
+ "roxmltree",
  "serde",
  "serde_json",
+ "simplecss",
  "sys-locale",
  "tempfile",
  "windows-registry 0.6.1",

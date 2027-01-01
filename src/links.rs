@@ -71,7 +71,7 @@ pub fn read(info: &DocInfo) -> Vec<Link> {
 }
 
 /// An address fit to be opened: of the web or of the mail, and nothing hidden in it.
-fn web(address: &str) -> Option<String> {
+pub fn web(address: &str) -> Option<String> {
     let address = address.trim();
     if address.chars().any(|c| c.is_control() || c.is_whitespace()) {
         return None;

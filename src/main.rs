@@ -5,6 +5,7 @@ mod assets;
 mod comic;
 mod document;
 mod draft;
+mod epub;
 mod i18n;
 mod letters;
 mod links;
@@ -85,19 +86,7 @@ fn give_memory_back() {
 #[cfg(any(target_os = "macos", all(test, unix)))]
 fn file_of(address: &str) -> Option<PathBuf> {
     let path = address.strip_prefix("file://")?;
-    let mut bytes = Vec::with_capacity(path.len());
-    let mut rest = path.get(path.find('/')?..)?.as_bytes();
-    while let [first, others @ ..] = rest {
-        rest = others;
-        let coded = (*first == b'%').then(|| std::str::from_utf8(others.get(..2)?).ok());
-        match coded.flatten().and_then(|code| u8::from_str_radix(code, 16).ok()) {
-            Some(byte) => {
-                bytes.push(byte);
-                rest = &others[2..];
-            }
-            None => bytes.push(*first),
-        }
-    }
+    let bytes = epub::decoded(path.get(path.find('/')?..)?);
     Some(<std::ffi::OsString as std::os::unix::ffi::OsStringExt>::from_vec(bytes).into())
 }
 

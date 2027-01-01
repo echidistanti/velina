@@ -2,6 +2,7 @@
 
 use crate::comic::{Comic, Shelf, TALLEST};
 use crate::draft::{Barred, Copy, Draft, Paper, Refusal, Stamp, stamp};
+use crate::epub;
 use crate::links::{self, Link};
 use crate::notes::Note;
 use crate::outline::{self, Entry};
@@ -98,6 +99,7 @@ const HEAVIEST: u64 = 300_000_000;
 /// Draws the first page so many pixels wide. Nothing of it is kept on the disk. Slow: not for the thread of the window.
 pub fn cover(path: &Path, width: u32) -> Cover {
     let picture = match Comic::open(path) {
+        _ if let Some(picture) = epub::cover(path, width) => picture,
         Ok(Some(comic)) => {
             let comic = Arc::new(comic);
             let mut shelf = Shelf::new(comic.clone());
@@ -263,7 +265,12 @@ impl Document {
     /// Reads the file and starts its thread. Slow on big files: not for the thread of the window.
     pub fn open(path: &Path, password: Option<&str>, drawn: async_channel::Sender<Drawn>) -> Result<Self, OpenError> {
         let stamp = stamp(path);
-        let (source, pages, outline, links, (draft, barred)) = match Comic::open(path).map_err(OpenError::Invalid)? {
+        let book = epub::open(path).map_err(OpenError::Invalid)?;
+        let comic = match book {
+            Some(_) => None,
+            None => Comic::open(path).map_err(OpenError::Invalid)?,
+        };
+        let (source, pages, outline, links, (draft, barred)) = match comic {
             Some(comic) => {
                 let comic = Arc::new(comic);
                 // The other pages are taken to be as big as the first, until they are measured.
@@ -272,7 +279,14 @@ impl Document {
                 (Source::Comic(comic), pages, Vec::new(), Vec::new(), (None, None))
             }
             None => {
-                let bytes = Arc::new(std::fs::read(path).map_err(|e| OpenError::Invalid(e.to_string()))?);
+                let (bytes, parts) = match book {
+                    Some(book) => (book.pdf, Some((book.outline, book.links))),
+                    None => (
+                        std::fs::read(path).map_err(|e| OpenError::Invalid(e.to_string()))?,
+                        None,
+                    ),
+                };
+                let bytes = Arc::new(bytes);
                 let info = inspect(bytes.clone(), password)?;
                 let pages: Vec<Size> = info
                     .pages
@@ -284,9 +298,15 @@ impl Document {
                     ..Default::default()
                 };
                 let sizes = Arc::new(pages.clone());
-                let outline = outline::flat(&info.outline, &info.pages);
-                let links = links::read(&info);
-                let draft = Draft::open(&bytes, password, &info);
+                let (outline, links, draft) = match parts {
+                    // Notes would have to be written in the file, and the pages are not there.
+                    Some((outline, links)) => (outline, links, (None, None)),
+                    None => (
+                        outline::flat(&info.outline, &info.pages),
+                        links::read(&info),
+                        Draft::open(&bytes, password, &info),
+                    ),
+                };
                 let paper = Arc::new(Paper::new(bytes, draft.0.as_ref()));
                 (Source::Pdf { paper, config, sizes }, pages, outline, links, draft)
             }

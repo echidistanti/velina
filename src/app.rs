@@ -12,6 +12,7 @@ mod toolbar;
 
 use crate::document::{Cover, Document, Drawn, Look, Sizes, WIDEST, near};
 use crate::draft::Stamp;
+use crate::epub;
 use crate::i18n::{Words, words};
 use crate::look::{self, Caption, Pal, caption_button, pal, press, text, u};
 use crate::memory::{self, Place, Settings};
@@ -510,7 +511,15 @@ impl Velina {
                         };
                         app.password.update(cx, |p, cx| p.focus(window, cx));
                     }
-                    Err(_) => app.state = State::Trouble(app.words.unreadable.into()),
+                    Err(e) => {
+                        let w = app.words;
+                        let why = match e {
+                            OpenError::Invalid(why) if why == epub::LOCKED => w.book_locked,
+                            OpenError::Invalid(why) if why == epub::LETTERS => w.book_letters,
+                            _ => w.unreadable,
+                        };
+                        app.state = State::Trouble(why.into());
+                    }
                 }
                 cx.notify();
                 true

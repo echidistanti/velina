@@ -2,7 +2,8 @@
 //! the places here are in points from the top left corner of the page, as its text has them.
 
 use crate::draft::Draft;
-use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader};
+use image::metadata::Orientation;
+use image::{DynamicImage, ExtendedColorType, ImageDecoder, ImageFormat, ImageReader};
 use pdfcraft_annot::{self as annot, AnnotError, Markup, Meta, NewAnnotation, NoteIcon, Shape, Style, StyleChange};
 use pdfcraft_annot::{Summary, appearance, text_style};
 use pdfcraft_cos::{Dict, Document as Cos, ObjRef, Object, PdfString, Stream, pdf_date};
@@ -171,17 +172,38 @@ pub fn picture(path: &Path) -> bool {
 impl Picture {
     /// Slow with a big one: not for the thread of the window.
     pub fn open(path: &Path) -> Result<Self, String> {
+        Self::read(std::fs::read(path).map_err(|e| e.to_string())?, false)
+    }
+
+    /// `as_is` keeps a photograph as it came, with all that is written in it besides: not for one's own pictures, which
+    /// may say where they were taken.
+    pub fn read(bytes: Vec<u8>, as_is: bool) -> Result<Self, String> {
         fn said(why: impl Display) -> String {
             why.to_string()
         }
-        let bytes = std::fs::read(path).map_err(said)?;
-        let reader = ImageReader::new(Cursor::new(bytes))
+        let reader = ImageReader::new(Cursor::new(&bytes))
             .with_guessed_format()
             .map_err(said)?;
         let photo = reader.format() == Some(ImageFormat::Jpeg);
         let mut decoder = reader.into_decoder().map_err(said)?;
         // A camera held on its side writes that down, and turns nothing.
         let way = decoder.orientation().map_err(said)?;
+        let (wide, high) = decoder.dimensions();
+        if as_is
+            && photo
+            && way == Orientation::NoTransforms
+            && decoder.original_color_type() == ExtendedColorType::Rgb8
+            && (1..=SHARPEST).contains(&wide.max(high))
+        {
+            drop(decoder);
+            return Ok(Self {
+                wide,
+                high,
+                colours: bytes,
+                jpeg: true,
+                cover: None,
+            });
+        }
         let mut picture = DynamicImage::from_decoder(decoder).map_err(said)?;
         picture.apply_orientation(way);
         if picture.width().max(picture.height()) > SHARPEST {
@@ -216,7 +238,7 @@ impl Picture {
     }
 
     /// Writes it in the file, and says under what number.
-    fn put(&self, cos: &mut Cos) -> pdfcraft_cos::ObjRef {
+    pub fn put(&self, cos: &mut Cos) -> pdfcraft_cos::ObjRef {
         let about = |colours: &str| {
             let mut dict = Dict::new();
             dict.set(b"Type".to_vec(), Object::name("XObject"));
