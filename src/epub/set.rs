@@ -79,7 +79,7 @@ struct Asks {
 
 enum Piece {
     Words(String, Style),
-    Picture(usize, (f64, f64)),
+    PictureShown,
     Break,
 }
 
@@ -104,7 +104,7 @@ impl Run {
 #[derive(Default)]
 struct Word {
     runs: Vec<Run>,
-    picture: Option<(usize, (f64, f64))>,
+    picture: Option<Shown>,
     space: f64,
     wide: f64,
     /// It begins a line whatever room there is.
@@ -114,7 +114,7 @@ struct Word {
 enum What {
     /// With how much more room each space takes.
     Words(Run, f64),
-    Picture(usize, (f64, f64)),
+    PictureShown,
     Rule(f64),
 }
 
@@ -137,6 +137,9 @@ struct Row {
     fresh: bool,
 }
 
+/// Which picture, and how wide and high it is.
+type Shown = (usize, (f64, f64));
+
 /// A link on a page: where it is seen, and what it goes to, as the book says it.
 pub type Pressed = (usize, Vec<[f32; 4]>, String);
 
@@ -152,7 +155,7 @@ pub struct Press {
     on: Vec<usize>,
     down: f64,
     pictures: Vec<ObjRef>,
-    known: HashMap<String, Option<(usize, (f64, f64))>>,
+    known: HashMap<String, Option<Shown>>,
     places: HashMap<String, (usize, f32)>,
     links: Vec<(usize, Vec<[f32; 4]>, Rc<str>)>,
     /// How wide each letter is that only the other typeface may have, or None if not even that.
@@ -416,7 +419,7 @@ impl Press {
 
     /// A picture of the book, and its size on the page before anything is asked of it.
     // shortcut: every picture is read when the book is opened, for books of hundreds of big ones do it while one reads.
-    fn picture(&mut self, zip: &mut Zip, name: &str) -> Option<(usize, (f64, f64))> {
+    fn picture(&mut self, zip: &mut Zip, name: &str) -> Option<Shown> {
         if let Some(known) = self.known.get(name) {
             return *known;
         }
