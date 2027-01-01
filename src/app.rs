@@ -1189,11 +1189,19 @@ impl Velina {
         let wide = window.viewport_size().width * (16.0 / f32::from(window.rem_size()));
         // With more files, their names are in the tabs under the toolbar.
         let one = self.tabs.upgrade().is_none_or(|tabs| tabs.read(cx).count() <= 1);
-        let name = self.name.clone().filter(|_| one).map(|name| {
+        // The library's bar does not shrink what is in it, so the name is given the room the rest leaves: menus and
+        // buttons, and the shadow some desktops count in the window. Without it the close button would be pushed out.
+        let taken = match (mac, wide >= px(640.0)) {
+            (true, _) => 110.0,
+            (false, false) => 490.0,
+            (false, true) => 545.0,
+        };
+        let room = f32::from(wide) - taken;
+        let name = self.name.clone().filter(|_| one && room >= 40.0).map(|name| {
             // The Mac shows the name of the document alone, as its own windows do.
             text(name, 13.0, if mac { p.text } else { p.muted })
                 .when(mac, |s| s.font_weight(gpui_kit::FontWeight::SEMIBOLD))
-                .min_w_0()
+                .max_w(u(room))
                 .pl(u(8.0))
                 .overflow_hidden()
                 .whitespace_nowrap()

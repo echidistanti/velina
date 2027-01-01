@@ -100,6 +100,9 @@ import -window root "$out/29-narrow.png"
 xdotool key F9; sleep 1; xdotool key ctrl+q; wait $pid || true; sleep 1
 "$app" >> "$out/log.txt" 2>&1 & pid=$!; sleep 8
 import -window root "$out/30-empty.png"
+xdotool key ctrl+comma; sleep 2
+import -window root "$out/30b-settings.png"
+xdotool key Escape; sleep 1
 
 # Closed with the button right after moving, the place is kept. One page at a time again: two are short enough for the last to stay under the first.
 xdotool key ctrl+q; wait $pid || true
