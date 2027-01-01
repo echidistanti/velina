@@ -18,6 +18,29 @@ use std::path::PathBuf;
 /// The size of text the library calls one rem.
 const REM: f32 = 16.0;
 
+/// Light or dark, for the window: a page has a light of its own.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Mode {
+    /// As the rest of the desktop, and along with it when it changes.
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+impl Mode {
+    pub const ALL: [Self; 3] = [Self::System, Self::Light, Self::Dark];
+
+    /// Whether the window is dark, on a system that is or is not.
+    fn dark(self, system: bool) -> bool {
+        match self {
+            Self::System => system,
+            Self::Light => false,
+            Self::Dark => true,
+        }
+    }
+}
+
 /// The colour of what is chosen, pressed or to be pressed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Accent {
@@ -182,7 +205,7 @@ pub fn u(pixels: f32) -> Rems {
 
 /// Dresses the library in the colours of the window. Called again when the system changes appearance, or the settings do.
 pub fn apply(settings: &Settings, cx: &mut App) {
-    let (dark, zoom) = (system_dark(cx), settings.text as f32 / 100.0);
+    let (dark, zoom) = (settings.mode.dark(system_dark(cx)), settings.text as f32 / 100.0);
     let p = palette(dark, settings.accent);
     cx.set_global(p);
     Theme::change(if dark { ThemeMode::Dark } else { ThemeMode::Light }, None, cx);

@@ -242,7 +242,7 @@ echo "left behind: $(ls -d /tmp/velina-*/ 2> /dev/null | grep -v velina-home || 
 
 # Two books and a PDF in a window: a tab each, a bookmark in the second chapter, one tab closed with its key, and a colour.
 cp tests/data/book.epub "$forms/other.epub"
-echo '{"accent":"Violet"}' > "$VELINA_HOME/settings.json"
+echo '{"accent":"Violet","mode":"Light"}' > "$VELINA_HOME/settings.json"
 "$app" "$PWD/tests/data/book.epub" "$PWD/tests/data/sample.pdf" "$forms/other.epub" >> "$out/log.txt" 2>&1 & pid=$!; sleep 10
 xdotool windowactivate --sync "$(xdotool search --onlyvisible --class velina | head -1)" || true
 xdotool key End; sleep 2; xdotool key ctrl+d; sleep 1; xdotool key F9; sleep 3

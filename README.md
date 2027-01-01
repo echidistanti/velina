@@ -93,7 +93,7 @@ It keeps the colours of the book and the typefaces it brings with it, if their m
 - **Find, select, copy.** All the matches are marked as the text is read.
 - **Rotation.** Turn a scan the right way up, and save a copy that stays so.
 - **Protected files.** It asks for the password, and never writes it down.
-- **English and Italian.** The window follows the light or dark look of the system.
+- **English and Italian.** The window follows the light or dark look of the system, or stays as you choose in the options.
 
 ## How it treats your files
 

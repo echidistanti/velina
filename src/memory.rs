@@ -1,7 +1,7 @@
 //! Where each file was left: page, height in the page and zoom. Never anything of its content, nor its password.
 
 use crate::app::{COLUMN, Tab};
-use crate::look::Accent;
+use crate::look::{Accent, Mode};
 use crate::notes::Face;
 use crate::spread::Spread;
 use crate::tone::Tone;
@@ -18,6 +18,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 #[serde(default)]
 pub struct Settings {
     pub tone: Tone,
+    pub mode: Mode,
     pub accent: Accent,
     /// Whether more files share a window, each with its tab.
     pub tabs: bool,
@@ -47,6 +48,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             tone: Tone::Paper,
+            mode: Mode::default(),
             accent: Accent::default(),
             tabs: true,
             text: 100,
