@@ -198,37 +198,42 @@ impl Velina {
             Tab::Notes => self.notes_list(p, cx),
             Tab::Marks => self.marks_list(p, cx),
         };
-        // The line under the tabs breaks where the one in use opens on what it shows.
-        let end = || div().w(u(6.0)).flex_shrink_0().border_b_1().border_color(p.line);
         let tabs = div()
             .id("tabs")
             .role(Role::TabList)
             .aria_label(w.side)
             .flex()
             .flex_shrink_0()
-            .h(u(38.0))
-            .pt(u(6.0))
-            .bg(p.title)
-            .child(end())
+            .h(u(28.0))
+            .gap(u(2.0))
             .child(self.tab("tab-pages", tab, Tab::Pages, w.thumbnails, p, cx))
             .when(text_too, |s| {
                 s.child(self.tab("tab-index", tab, Tab::Index, w.index, p, cx))
                     .child(self.tab("tab-notes", tab, Tab::Notes, w.notes, p, cx))
             })
-            .child(self.tab("tab-marks", tab, Tab::Marks, w.marks, p, cx))
-            .child(end());
+            .child(self.tab("tab-marks", tab, Tab::Marks, w.marks, p, cx));
+        // A card that stands on the window.
+        let card = v_flex()
+            .size_full()
+            .overflow_hidden()
+            .p(u(6.0))
+            .rounded(u(14.0))
+            .bg(p.list)
+            .border_1()
+            .border_color(p.line)
+            .when(floating, |s| s.shadow_lg())
+            .child(tabs)
+            .child(div().flex_1().min_h_0().w_full().pt(u(6.0)).child(body));
         Some(
             v_flex()
                 .relative()
                 .w(u(self.side_width))
                 .h_full()
                 .flex_shrink_0()
-                .bg(p.panel)
-                .border_r_1()
-                .border_color(p.line)
-                .when(floating, |s| s.absolute().top_0().left_0().shadow_lg().occlude())
-                .child(tabs)
-                .child(div().flex_1().min_h_0().w_full().pt(u(6.0)).child(body))
+                .pl(u(12.0))
+                .py(u(12.0))
+                .when(floating, |s| s.absolute().top_0().left_0().occlude())
+                .child(card)
                 .child(edge)
                 .into_any_element(),
         )
@@ -263,11 +268,10 @@ impl Velina {
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded_t(u(7.0))
-                .border_color(p.line)
+                .rounded_full()
                 .aria_selected(on)
-                .when(on, |s| s.bg(p.panel).border_t_1().border_l_1().border_r_1())
-                .when(!on, |s| s.border_b_1().hover(move |s| s.bg(p.hover)))
+                .when(on, |s| s.bg(p.soft))
+                .when(!on, |s| s.hover(move |s| s.bg(p.hover)))
                 .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
                 .child(text(name, 12.5, if on { p.text } else { p.muted }).whitespace_nowrap()),
             true,

@@ -1,5 +1,5 @@
-//! The files that share a window. Each tab is a whole `Velina`, and the window shows one of them; the strip is drawn
-//! by that one, in its title bar.
+//! The files that share a window. Each tab is a whole `Velina`, and the window shows one of them; the row of tabs is
+//! drawn by that one, under its toolbar.
 
 use super::{State, Velina};
 use crate::draft::same;
@@ -100,6 +100,10 @@ impl Tabs {
         let count = self.all.len();
         let by = if forward { 1 } else { count - 1 };
         self.show((self.at + by) % count, window, cx);
+    }
+
+    pub(super) fn count(&self) -> usize {
+        self.all.len()
     }
 
     fn at(&self, id: EntityId) -> Option<usize> {
@@ -231,7 +235,7 @@ impl Velina {
 
     /// Something is on it that has to be dealt with before another tab is seen.
     fn busy(&self) -> bool {
-        self.filling.asking || self.presenting.is_some() || self.printing.is_some()
+        self.filling.asking || self.presenting.is_some() || self.printing.is_some() || self.dialog.is_some()
     }
 
     fn shown(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -265,23 +269,11 @@ impl Velina {
         }
     }
 
-    /// In the title bar: the name of the file, or all of them if there are more.
-    pub(super) fn strip(&self, p: Pal, cx: &mut Context<Self>) -> AnyElement {
+    /// Under the toolbar, when there are more files than one.
+    pub(super) fn tab_row(&self, p: Pal, cx: &mut Context<Self>) -> Option<AnyElement> {
         let own = cx.entity_id();
         let name = self.name.clone().unwrap_or_else(|| "Velina".into());
-        let tabs = self.tabs.upgrade().filter(|tabs| tabs.read(cx).all.len() > 1);
-        let Some(tabs) = tabs else {
-            return h_flex()
-                .min_w_0()
-                .px(u(4.0))
-                .child(
-                    text(name, 13.0, p.text)
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis(),
-                )
-                .into_any_element();
-        };
+        let tabs = self.tabs.upgrade().filter(|tabs| tabs.read(cx).all.len() > 1)?;
         let (all, scroll) = (tabs.read(cx).all.clone(), tabs.read(cx).scroll.clone());
         let chips = all.iter().enumerate().map(|(ix, tab)| {
             let (id, on) = (tab.entity_id(), tab.entity_id() == own);
@@ -294,19 +286,21 @@ impl Velina {
             };
             self.chip(ix, id, name, unsaved, on, p, cx)
         });
-        h_flex()
+        let row = h_flex()
             .id("files")
             .role(Role::TabList)
-            .flex_1()
-            .min_w_0()
-            .h_full()
-            .gap(u(4.0))
-            // Room to take the window by.
-            .mr(u(40.0))
+            .flex_shrink_0()
+            .w_full()
+            .h(u(36.0))
+            .px(u(12.0))
+            .gap(u(6.0))
+            .bg(p.panel)
+            .border_b_1()
+            .border_color(p.line)
             .overflow_x_scroll()
             .track_scroll(&scroll)
-            .children(chips)
-            .into_any_element()
+            .children(chips);
+        Some(row.into_any_element())
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -344,7 +338,7 @@ impl Velina {
             .flex()
             .items_center()
             .justify_center()
-            .rounded(u(4.0))
+            .rounded_full()
             .hover(move |s| s.bg(p.pressed))
             .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
             .child(icon("close", 12.0, if on { p.text } else { p.muted })),
@@ -369,19 +363,18 @@ impl Velina {
                 .min_w(u(72.0))
                 .max_w(u(220.0))
                 .h(u(28.0))
-                .pl(u(10.0))
+                .pl(u(14.0))
                 .pr(u(4.0))
                 .gap(u(4.0))
                 .flex()
                 .items_center()
-                .rounded(u(7.0))
-                .border_1()
+                .rounded_full()
                 .aria_selected(on)
                 .map(|s| {
                     if on {
-                        s.bg(p.list).border_color(p.line)
+                        s.bg(p.dim)
                     } else {
-                        s.border_color(p.title).hover(move |s| s.bg(p.hover))
+                        s.hover(move |s| s.bg(p.soft))
                     }
                 })
                 // Over the bar that moves the window.
@@ -392,7 +385,8 @@ impl Velina {
                 })
                 .on_mouse_up(MouseButton::Middle, move |_, window, cx| middle(window, cx))
                 .child(
-                    text(label, 12.5, if on { p.text } else { p.muted })
+                    text(label, 12.5, if on { p.accent } else { p.muted })
+                        .when(on, |s| s.font_weight(gpui_kit::FontWeight::SEMIBOLD))
                         .flex_1()
                         .min_w(px(0.0))
                         .overflow_hidden()

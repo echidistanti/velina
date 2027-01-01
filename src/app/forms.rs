@@ -652,10 +652,6 @@ impl Velina {
         self.filling.edits
     }
 
-    pub(super) fn may_undo(&self) -> bool {
-        !self.filling.before.is_empty()
-    }
-
     /// Takes back the last thing written, or puts it back, and goes where it was.
     pub(super) fn undo(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
         // A drawing not yet finished goes one line at a time.
@@ -1124,14 +1120,14 @@ impl Velina {
         };
         let app = cx.entity().downgrade();
         let el = control("save", Role::Button, name, true, p)
-            .h(u(28.0))
-            .px(u(if wide { 10.0 } else { 5.0 }))
-            .mr(u(8.0))
+            .h(u(34.0))
+            .px(u(if wide { 14.0 } else { 11.0 }))
+            .mr(u(4.0))
             .gap(u(6.0))
             .flex()
             .flex_shrink_0()
             .items_center()
-            .rounded(u(6.0))
+            .rounded_full()
             .bg(p.fill)
             .hover(move |s| s.bg(p.fill_hover))
             .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())

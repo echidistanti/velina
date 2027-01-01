@@ -1,37 +1,154 @@
-//! The menu at the end of the toolbar: everything there is to do, whatever the width of the window; and the window
-//! before anything is opened.
+//! The menus: everything there is to do, whatever the width of the window; and the window before anything is opened.
 
 use super::*;
 use crate::document;
-use crate::look::{Accent, Mode, icon};
+use crate::look::icon;
 use crate::memory::Settings;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::Undo;
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
-use gpui_kit::{Anchor, FontWeight};
-#[cfg(target_os = "macos")]
-use gpui_kit::{Menu, MenuItem, SystemMenuType, component::input::Redo};
+use gpui_kit::component::GlobalState;
+use gpui_kit::component::input::{Redo, Undo};
+use gpui_kit::{FontWeight, Menu, MenuItem, SystemMenuType};
 use std::path::Path;
 
 /// The side of a file read lately, in the window with nothing in it, and the room between two.
 const TILE: f32 = 152.0;
 const BETWEEN: f32 = 16.0;
 
-/// The sizes of the text of the window, in hundredths.
-const TEXTS: [u32; 6] = [90, 100, 115, 130, 150, 200];
-
 /// The name of a command without its key, which the menu writes by itself.
-fn bare(name: &'static str) -> &'static str {
+pub(super) fn bare(name: &'static str) -> &'static str {
     name.split(" (").next().unwrap_or(name)
 }
 
-/// The bar at the top of the screen of a Mac: the system leaves what is there to do now, and turns the rest off.
+/// What the menus show of the window: they are made again when any of it changes.
+#[derive(Clone, PartialEq)]
+pub(super) struct MenuState {
+    open: bool,
+    text: bool,
+    savable: bool,
+    unsaved: bool,
+    noted: bool,
+    pens: bool,
+    past: bool,
+    ahead: bool,
+    zoom: Zoom,
+    spread: Spread,
+    side: bool,
+    tone: Tone,
+    recents: Vec<PathBuf>,
+}
+
+/// What the bar of a Mac shows now, which is one for all the windows.
+struct Shown(MenuState);
+
+impl gpui_kit::Global for Shown {}
+
+/// The bar at the top of the screen of a Mac, before there is a window.
 #[cfg(target_os = "macos")]
 pub fn menu_bar(cx: &mut App) {
+    let state = MenuState {
+        open: false,
+        text: false,
+        savable: false,
+        unsaved: false,
+        noted: false,
+        pens: false,
+        past: false,
+        ahead: false,
+        zoom: Zoom::Width,
+        spread: Spread::One,
+        side: false,
+        tone: cx.global::<Settings>().tone,
+        recents: memory::recent(),
+    };
+    cx.set_menus(menus(&state));
+}
+
+fn menus(s: &MenuState) -> Vec<Menu> {
     let w = words();
+    let mac = cfg!(target_os = "macos");
     let line = MenuItem::separator;
-    cx.set_menus([
-        Menu::new("Velina").items([
+    let closed = !s.open;
+    let mut file = vec![MenuItem::action(bare(w.open), Open)];
+    if !s.recents.is_empty() {
+        let files = s.recents.iter().enumerate();
+        let files = files.map(|(ix, path)| MenuItem::action(file_name(path), OpenRecent(ix)));
+        file.push(MenuItem::submenu(Menu::new(w.recents).items(files)));
+    }
+    file.extend([
+        line(),
+        MenuItem::action(bare(w.save), Save).disabled(!s.savable || !s.unsaved),
+        MenuItem::action(bare(w.form_save), SaveAs).disabled(!s.savable),
+        MenuItem::action(w.export, ExportNotes).disabled(!s.noted),
+        line(),
+        MenuItem::action(bare(w.print), Print).disabled(closed),
+        line(),
+        MenuItem::action(bare(w.close_tab), CloseTab),
+    ]);
+    // On a Mac these are in the menu of the program.
+    if mac {
+        file.push(MenuItem::action(w.close_window, CloseWindow));
+    } else {
+        file.extend([
+            line(),
+            MenuItem::action(bare(w.preferences), Preferences),
+            line(),
+            MenuItem::action(w.quit, Quit),
+        ]);
+    }
+    let tone = |tone: Tone| s.tone == tone;
+    let light = Menu::new(w.light).items([
+        MenuItem::action(w.light_paper, LightPaper).checked(tone(Tone::ALL[0])),
+        MenuItem::action(w.light_sepia, LightSepia).checked(tone(Tone::ALL[1])),
+        MenuItem::action(w.light_night, LightNight).checked(tone(Tone::ALL[2])),
+        line(),
+        MenuItem::action(w.light_next, NextLight),
+    ]);
+    let mut view = vec![
+        MenuItem::action(bare(w.zoom_in), ZoomIn).disabled(closed),
+        MenuItem::action(bare(w.zoom_out), ZoomOut).disabled(closed),
+        MenuItem::action(bare(w.actual_size), ActualSize)
+            .checked(s.open && s.zoom == Zoom::Percent(1.0))
+            .disabled(closed),
+        MenuItem::action(bare(w.fit_width), FitWidth)
+            .checked(s.open && s.zoom == Zoom::Width)
+            .disabled(closed),
+        MenuItem::action(bare(w.fit_page), FitPage)
+            .checked(s.open && s.zoom == Zoom::Page)
+            .disabled(closed),
+        line(),
+        MenuItem::action(bare(w.two_pages), TwoPages)
+            .checked(s.spread != Spread::One)
+            .disabled(closed),
+        MenuItem::action(bare(w.cover), CoverAlone)
+            .checked(s.spread == Spread::Cover)
+            .disabled(closed || s.spread == Spread::One),
+        MenuItem::action(bare(w.side), SidePanel)
+            .checked(s.side)
+            .disabled(closed),
+        line(),
+        MenuItem::action(bare(w.turn_left), TurnLeft).disabled(closed),
+        MenuItem::action(bare(w.turn_right), TurnRight).disabled(closed),
+        MenuItem::submenu(light),
+        line(),
+    ];
+    // The Mac adds full screen by itself.
+    if !mac {
+        view.push(MenuItem::action(bare(w.full_screen), FullScreen));
+    }
+    view.push(MenuItem::action(bare(w.present), Present).disabled(closed));
+    let mut help = vec![
+        MenuItem::action(w.shortcuts, Shortcuts),
+        MenuItem::action(w.website, Website),
+    ];
+    if !mac {
+        help.extend([line(), MenuItem::action(w.about, About)]);
+    }
+    let mut all = Vec::new();
+    if mac {
+        all.push(Menu::new("Velina").items([
+            MenuItem::action(w.about, About),
+            line(),
+            MenuItem::action(bare(w.preferences), Preferences),
+            line(),
             MenuItem::os_submenu(w.services, SystemMenuType::Services),
             line(),
             MenuItem::action(w.hide_app, Hide),
@@ -39,56 +156,42 @@ pub fn menu_bar(cx: &mut App) {
             MenuItem::action(w.show_all, ShowAll),
             line(),
             MenuItem::action(w.quit, Quit),
-        ]),
-        Menu::new(w.menu_file).items([
-            MenuItem::action(bare(w.open), Open),
-            line(),
-            MenuItem::action(bare(w.close_tab), CloseTab),
-            MenuItem::action(w.close_window, CloseWindow),
-            MenuItem::action(bare(w.save), Save),
-            MenuItem::action(bare(w.form_save), SaveAs),
-            MenuItem::action(w.export, ExportNotes),
-            line(),
-            MenuItem::action(bare(w.print), Print),
-        ]),
+        ]));
+    }
+    all.extend([
+        Menu::new(w.menu_file).items(file),
         Menu::new(w.menu_edit).items([
             MenuItem::action(bare(w.undo), Undo),
             MenuItem::action(w.redo, Redo),
             line(),
             MenuItem::action(w.menu_copy, CopyText),
             line(),
-            MenuItem::action(bare(w.find), Find),
+            MenuItem::action(bare(w.find), Find).disabled(!s.text),
             line(),
-            MenuItem::action(bare(w.mark), Bookmark),
-            MenuItem::action(bare(w.pens), Pens),
-            MenuItem::action(w.name_item, NameNotes),
+            MenuItem::action(bare(w.mark), Bookmark).disabled(closed),
+            MenuItem::action(bare(w.pens), Pens).checked(s.pens).disabled(!s.text),
+            MenuItem::action(w.name_item, NameNotes).disabled(!s.savable),
         ]),
-        Menu::new(w.view).items([
-            MenuItem::action(bare(w.zoom_in), ZoomIn),
-            MenuItem::action(bare(w.zoom_out), ZoomOut),
-            MenuItem::action(bare(w.actual_size), ActualSize),
-            MenuItem::action(bare(w.fit_width), FitWidth),
-            MenuItem::action(bare(w.fit_page), FitPage),
-            line(),
-            MenuItem::action(bare(w.two_pages), TwoPages),
-            MenuItem::action(bare(w.cover), CoverAlone),
-            MenuItem::action(bare(w.side), SidePanel),
-            line(),
-            MenuItem::action(bare(w.turn_left), TurnLeft),
-            MenuItem::action(bare(w.turn_right), TurnRight),
-            MenuItem::action(w.light_next, NextLight),
-            line(),
-            // The system adds full screen by itself.
-            MenuItem::action(bare(w.present), Present),
-        ]),
+        Menu::new(w.view).items(view),
         Menu::new(w.menu_go).items([
-            MenuItem::action(bare(w.back), Back),
-            MenuItem::action(bare(w.forward), Forward),
+            MenuItem::action(bare(w.back), Back).disabled(!s.past),
+            MenuItem::action(bare(w.forward), Forward).disabled(!s.ahead),
             line(),
-            MenuItem::action(w.first_page, First),
-            MenuItem::action(w.last_page, Last),
+            MenuItem::action(w.first_page, First).disabled(closed),
+            MenuItem::action(w.last_page, Last).disabled(closed),
         ]),
     ]);
+    if mac {
+        all.push(Menu::new(w.menu_window).items([
+            MenuItem::action(w.minimize, Minimize),
+            MenuItem::action(w.zoom, ZoomWindow),
+            line(),
+            MenuItem::action(w.next_tab, NextTab),
+            MenuItem::action(w.previous_tab, PreviousTab),
+        ]));
+    }
+    all.push(Menu::new(w.menu_help).items(help));
+    all
 }
 
 fn file_name(path: &Path) -> SharedString {
@@ -110,146 +213,49 @@ pub(super) fn set(change: impl FnOnce(&mut Settings), cx: &mut App) {
     cx.refresh_windows();
 }
 
-fn recent(menu: PopupMenu, files: &[PathBuf], app: &WeakEntity<Velina>) -> PopupMenu {
-    files.iter().fold(menu, |menu, path| {
-        let (path, app) = (path.clone(), app.clone());
-        menu.item(PopupMenuItem::new(file_name(&path)).on_click(move |_, window, cx| {
-            // Nothing to do if the window is already gone.
-            let _ = app.update(cx, |app, cx| app.take(vec![path.clone()], window, cx));
-        }))
-    })
-}
-
 impl Velina {
-    pub(super) fn more(&self, p: Pal, cx: &mut Context<Self>) -> AnyElement {
-        let w = self.words;
+    fn menu_state(&self, cx: &App) -> MenuState {
         let open = matches!(self.state, State::Open(_));
-        let (savable, unsaved, undo) = (self.may_save(), self.unsaved(cx), self.may_undo());
-        let (tools, noted) = (self.noting.open(), self.has_notes());
-        let text_too = matches!(&self.state, State::Open(doc) if doc.has_text());
-        let (zoom, spread, side) = (self.zoom, self.spread, self.side.is_some());
-        let (past, ahead) = (!self.past.is_empty(), !self.ahead.is_empty());
-        let (files, focus, app) = (self.recents.clone(), self.focus.clone(), cx.entity().downgrade());
-        Button::new("more")
-            .accessibility_label(w.more)
-            .tooltip(w.more)
-            .ghost()
-            .w(u(28.0))
-            .h(u(28.0))
-            // The library leaves room for words, and the icon would be squeezed.
-            .p_0()
-            .flex_shrink_0()
-            .child(icon("more", 18.0, p.text))
-            .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, window, cx| {
-                let now = cx.global::<Settings>().clone();
-                // As tall as the window has room for under the toolbar.
-                let room = window.viewport_size().height - px(look::SHADOW) - window.rem_size() * 5.5;
-                let menu = menu.action_context(focus.clone()).scrollable(true).max_h(room);
-                let mut menu = menu.menu(bare(w.open), Box::new(Open));
-                if !files.is_empty() {
-                    let (files, app) = (files.clone(), app.clone());
-                    menu = menu.submenu(w.recents, window, cx, move |menu, _, _| recent(menu, &files, &app));
-                }
-                if savable {
-                    menu = menu
-                        .menu_with_enable(bare(w.save), Box::new(Save), unsaved)
-                        .menu(bare(w.form_save), Box::new(SaveAs))
-                        .menu_with_enable(bare(w.undo), Box::new(Undo), undo)
-                        .submenu(w.notes, window, cx, move |menu, _, _| {
-                            menu.menu_with_check(bare(w.pens), tools, Box::new(Pens))
-                                .menu_with_enable(w.export, Box::new(ExportNotes), noted)
-                                .separator()
-                                .menu(w.name_item, Box::new(NameNotes))
-                        });
-                }
-                if open {
-                    menu = menu
-                        .menu(bare(w.print), Box::new(Print))
-                        .separator()
-                        .menu_with_enable(bare(w.back), Box::new(Back), past)
-                        .menu_with_enable(bare(w.forward), Box::new(Forward), ahead)
-                        .menu_with_enable(bare(w.find), Box::new(Find), text_too)
-                        .menu(bare(w.mark), Box::new(Bookmark))
-                        .separator()
-                        // A menu with a mark opens on that, and not from the top, where it does not fit in the window:
-                        // the ones with marks are all in menus of their own.
-                        .submenu(w.zoom, window, cx, move |menu, _, _| {
-                            menu.menu(bare(w.zoom_in), Box::new(ZoomIn))
-                                .menu(bare(w.zoom_out), Box::new(ZoomOut))
-                                .separator()
-                                .menu_with_check(bare(w.fit_width), zoom == Zoom::Width, Box::new(FitWidth))
-                                .menu_with_check(bare(w.fit_page), zoom == Zoom::Page, Box::new(FitPage))
-                                .menu_with_check(bare(w.actual_size), zoom == Zoom::Percent(1.0), Box::new(ActualSize))
-                        })
-                        .submenu(w.view, window, cx, move |menu, _, _| {
-                            menu.menu_with_check(bare(w.two_pages), spread != Spread::One, Box::new(TwoPages))
-                                .menu_with_check_and_disabled(
-                                    bare(w.cover),
-                                    spread == Spread::Cover,
-                                    Box::new(CoverAlone),
-                                    spread == Spread::One,
-                                )
-                                .separator()
-                                .menu_with_check(bare(w.side), side, Box::new(SidePanel))
-                        })
-                        .menu(bare(w.turn_left), Box::new(TurnLeft))
-                        .menu(bare(w.turn_right), Box::new(TurnRight))
-                        .separator()
-                        .menu(bare(w.full_screen), Box::new(FullScreen))
-                        .menu(bare(w.present), Box::new(Present));
-                }
-                menu.separator()
-                    .submenu(w.light, window, cx, move |menu, _, _| {
-                        let names = [w.light_paper, w.light_sepia, w.light_night];
-                        let menu = Tone::ALL.into_iter().zip(names).fold(menu, |menu, (tone, name)| {
-                            menu.item(
-                                PopupMenuItem::new(name)
-                                    .checked(tone == now.tone)
-                                    .on_click(move |_, _, cx| set(|s| s.tone = tone, cx)),
-                            )
-                        });
-                        menu.separator().menu(w.light_next, Box::new(NextLight))
-                    })
-                    .submenu(w.text_size, window, cx, move |menu, _, _| {
-                        TEXTS.into_iter().fold(menu, |menu, size| {
-                            menu.item(
-                                PopupMenuItem::new(format!("{size}%"))
-                                    .checked(size == now.text)
-                                    .on_click(move |_, _, cx| set(|s| s.text = size, cx)),
-                            )
-                        })
-                    })
-                    .submenu(w.options, window, cx, move |menu, _, _| {
-                        let tabs = PopupMenuItem::new(w.tabs)
-                            .checked(now.tabs)
-                            .on_click(move |_, _, cx| set(|s| s.tabs = !s.tabs, cx));
-                        let menu = menu.item(tabs).separator().label(w.mode);
-                        let names = [w.mode_system, w.mode_light, w.mode_dark];
-                        let menu = Mode::ALL.into_iter().zip(names).fold(menu, |menu, (mode, name)| {
-                            menu.item(
-                                PopupMenuItem::new(name)
-                                    .checked(mode == now.mode)
-                                    .on_click(move |_, _, cx| set(|s| s.mode = mode, cx)),
-                            )
-                        });
-                        let menu = menu.separator().label(w.accent);
-                        Accent::ALL
-                            .into_iter()
-                            .zip(w.accents.split(' '))
-                            .fold(menu, |menu, (accent, name)| {
-                                menu.item(
-                                    PopupMenuItem::element(move |_, _| {
-                                        let sample = div().size(u(12.0)).rounded_full().bg(accent.sample());
-                                        h_flex().gap(u(8.0)).child(sample).child(name)
-                                    })
-                                    .accessibility_label(name)
-                                    .checked(accent == now.accent)
-                                    .on_click(move |_, _, cx| set(|s| s.accent = accent, cx)),
-                                )
-                            })
-                    })
-            })
-            .into_any_element()
+        MenuState {
+            open,
+            text: matches!(&self.state, State::Open(doc) if doc.has_text()),
+            savable: self.may_save(),
+            unsaved: self.unsaved(cx),
+            noted: self.has_notes(),
+            pens: self.noting.open(),
+            past: !self.past.is_empty(),
+            ahead: !self.ahead.is_empty(),
+            zoom: self.zoom,
+            spread: self.spread,
+            side: self.side.is_some(),
+            tone: cx.global::<Settings>().tone,
+            recents: self.recents.clone(),
+        }
+    }
+
+    /// Makes the menus again when what they show has changed: the ones of the window, or those of the Mac for the
+    /// window in front.
+    pub(super) fn sync_menus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let state = self.menu_state(cx);
+        if cfg!(target_os = "macos") {
+            if !window.is_window_active() || cx.try_global::<Shown>().is_some_and(|shown| shown.0 == state) {
+                return;
+            }
+            cx.set_global(Shown(state.clone()));
+            cx.defer(move |cx| cx.set_menus(menus(&state)));
+        } else {
+            if self.menu_state.as_ref() == Some(&state) {
+                return;
+            }
+            self.menu_state = Some(state.clone());
+            let bar = self.menu.clone();
+            // Each bar keeps its own copy, made now: the next window may leave others there.
+            window.defer(cx, move |_, cx| {
+                let menus = menus(&state).into_iter().map(Menu::owned).collect();
+                GlobalState::global_mut(cx).set_app_menus(menus);
+                bar.update(cx, |bar, cx| bar.reload(cx));
+            });
+        }
     }
 
     /// Draws the first pages of the last files read, one after the other.

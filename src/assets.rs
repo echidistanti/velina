@@ -8,6 +8,7 @@ pub struct Assets;
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
         let ours: Option<&'static [u8]> = match path {
+            "velina/mark.svg" => Some(include_bytes!("../assets/icon.svg")),
             "velina/open.svg" => Some(include_bytes!("../assets/icons/open.svg")),
             "velina/zoom-in.svg" => Some(include_bytes!("../assets/icons/zoom-in.svg")),
             "velina/zoom-out.svg" => Some(include_bytes!("../assets/icons/zoom-out.svg")),

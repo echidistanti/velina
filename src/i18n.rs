@@ -76,7 +76,6 @@ words! {
     light_night
     light_next
     text_size
-    options
     close_tab
     mode
     mode_system
@@ -231,6 +230,16 @@ words! {
     redo
     first_page
     last_page
+    preferences
+    preferences_title
+    menu_help
+    menu_window
+    shortcuts
+    website
+    about
+    done
+    next_tab
+    previous_tab
 }
 
 /// How the keys of the other systems are called on a Mac, and those that are others there: F11 and the like are taken by
@@ -315,7 +324,6 @@ const IT: Words = Words {
     light_night: "Notte",
     light_next: "Cambia luce",
     text_size: "Testi della finestra",
-    options: "Opzioni",
     close_tab: "Chiudi la scheda (Ctrl+W)",
     mode: "Aspetto",
     mode_system: "Sistema",
@@ -470,6 +478,16 @@ const IT: Words = Words {
     redo: "Ripristina",
     first_page: "Prima pagina",
     last_page: "Ultima pagina",
+    preferences: "Impostazioni… (Ctrl+,)",
+    preferences_title: "Impostazioni",
+    menu_help: "Aiuto",
+    menu_window: "Finestra",
+    shortcuts: "Scorciatoie da tastiera",
+    website: "Sito di Velina",
+    about: "Informazioni su Velina",
+    done: "Fine",
+    next_tab: "Scheda successiva",
+    previous_tab: "Scheda precedente",
     colours: ["Giallo", "Verde", "Blu", "Rosa", "Arancione"],
 };
 
@@ -530,7 +548,6 @@ const EN: Words = Words {
     light_night: "Night",
     light_next: "Change light",
     text_size: "Window text",
-    options: "Options",
     close_tab: "Close the tab (Ctrl+W)",
     mode: "Appearance",
     mode_system: "System",
@@ -685,6 +702,16 @@ const EN: Words = Words {
     redo: "Redo",
     first_page: "First page",
     last_page: "Last page",
+    preferences: "Settings… (Ctrl+,)",
+    preferences_title: "Settings",
+    menu_help: "Help",
+    menu_window: "Window",
+    shortcuts: "Keyboard shortcuts",
+    website: "Velina website",
+    about: "About Velina",
+    done: "Done",
+    next_tab: "Next tab",
+    previous_tab: "Previous tab",
     colours: ["Yellow", "Green", "Blue", "Pink", "Orange"],
 };
 

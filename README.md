@@ -84,8 +84,8 @@ It keeps the colours of the book and the typefaces it brings with it, if their m
 - **It opens at once.** Pages are drawn as you reach them, and a comic is read one page at a time however big the file is. The memory they took is given back when you stop.
 - **It remembers.** Every file opens again where you left it, with its zoom, its layout and its rotation.
 - **Bookmarks.** <kbd>Ctrl</kbd>+<kbd>D</kbd> puts one where you are reading, with the name of the chapter, and you can rename it. They are yours and not of the file, so comics have them too.
-- **Tabs.** More files in a window, or a window each: it is in the options. A tab you are not looking at keeps no pictures in the memory.
-- **Your colour.** Seven to choose from, in the options.
+- **Tabs.** More files in a window, or a window each: it is in the settings. A tab you are not looking at keeps no pictures in the memory.
+- **Your colour.** Seven to choose from, in the settings.
 - **Two pages side by side.** With the cover on its own if you like, as a book or a comic wants.
 - **Pages, contents, notes and bookmarks.** In a column on the left, one key away and as wide as you pull it.
 - **The last files at hand.** With nothing open, the window shows the first pages of the last nine; they are drawn on the spot, and nothing of them is kept on the disk.
@@ -93,13 +93,13 @@ It keeps the colours of the book and the typefaces it brings with it, if their m
 - **Find, select, copy.** All the matches are marked as the text is read.
 - **Rotation.** Turn a scan the right way up, and save a copy that stays so.
 - **Protected files.** It asks for the password, and never writes it down.
-- **English and Italian.** The window follows the light or dark look of the system, or stays as you choose in the options.
+- **English and Italian.** The window follows the light or dark look of the system, or stays as you choose in the settings.
 
 ## How it treats your files
 
 Only your notes go in the file you open, and only when you press <kbd>Ctrl</kbd>+<kbd>S</kbd>: they are added after what is already there, which stays as it was to the last byte. If another program has changed the file in the meantime, Velina does not write over it. What you write in a form always goes in a copy, and so do notes on a signed PDF. Everything saved is read back before it takes its place.
 
-Notes carry no name unless you give one, in the menu. Where the author of a PDF does not allow comments, Velina says so and leaves it alone. Links that would open a file of the computer or start a program do nothing.
+Notes carry no name unless you give one, in the Edit menu. Where the author of a PDF does not allow comments, Velina says so and leaves it alone. Links that would open a file of the computer or start a program do nothing.
 
 What it does not do: change the text or the pages, sign digitally. In forms it does not run JavaScript, so sums and formats made with the usual functions work and scripts of the author's own do not. Forms made for Adobe Reader alone (dynamic XFA) cannot be filled. Filling or turning a signed PDF may make its signature invalid in the copy.
 
@@ -160,7 +160,7 @@ On a Mac it is <kbd>⌘</kbd> in place of <kbd>Ctrl</kbd>, and the last column h
 | <kbd>F11</kbd>, twice | Full screen, then the page alone | <kbd>⌃</kbd><kbd>⌘</kbd><kbd>F</kbd> |
 | <kbd>F5</kbd> | The page alone at once | <kbd>⇧</kbd><kbd>⌘</kbd><kbd>F</kbd> |
 
-The menu at the end of the toolbar has them all, with the recent files and the size of the text of the window.
+The menus have them all, with the recent files; the size of the text of the window is in the settings.
 
 ## Building from source
 

@@ -26,7 +26,7 @@ import -window root "$out/7-found.png"
 xdotool key Return; sleep 3
 import -window root "$out/8-next.png"
 xdotool key Escape; sleep 1; xdotool key Home; sleep 3
-xdotool mousemove 137 280 mousedown 1; sleep 0.5; xdotool mousemove 300 340; sleep 0.5; xdotool mousemove 480 404 mouseup 1; sleep 2
+xdotool mousemove 137 294 mousedown 1; sleep 0.5; xdotool mousemove 300 354; sleep 0.5; xdotool mousemove 480 418 mouseup 1; sleep 2
 import -window root "$out/9-selected.png"
 xdotool key ctrl+c; sleep 2
 copied="$(xclip -selection clipboard -o || true)"; echo "copied: $copied"
@@ -46,7 +46,7 @@ import -window root "$out/14-back.png"
 # The column, first on the bookmarks and then on the small pages; two pages side by side, also full screen.
 xdotool key F9; sleep 4
 import -window root "$out/15-index.png"
-xdotool mousemove 75 118 click 1; sleep 5
+xdotool mousemove 75 144 click 1; sleep 5
 import -window root "$out/16-thumbnails.png"
 xdotool key ctrl+3; sleep 1; xdotool key End; sleep 5
 import -window root "$out/17-two-pages.png"
@@ -88,7 +88,7 @@ wait $pid || true
 xdotool windowactivate --sync "$(xdotool search --onlyvisible --class velina | head -1)" || true
 xdotool key ctrl+5; xdotool key ctrl+5; sleep 1; xdotool key ctrl+f; xdotool type --delay 60 "line 7"; sleep 4
 import -window root "$out/25-night.png"
-xdotool key Escape; xdotool key ctrl+5; xdotool mousemove 898 78 click 1; sleep 3
+xdotool key Escape; xdotool key ctrl+5; xdotool mousemove 120 37 click 1; sleep 3
 import -window root "$out/26-menu.png"
 xdotool key Escape; sleep 1; xdotool mousemove 912 200 mousedown 1; sleep 0.5; xdotool mousemove 912 560; sleep 2
 import -window root "$out/27-scroll-bar.png"
@@ -128,7 +128,7 @@ forms=$(mktemp -d); cp tests/data/form.pdf "$forms/form.pdf"
 xdotool windowactivate --sync "$(xdotool search --onlyvisible --class velina | head -1)" || true
 import -window root "$out/32-form.png"
 typed() { xdotool type --delay 40 "$1"; sleep 0.3; xdotool key Tab; sleep 0.3; }
-xdotool mousemove 373 268 click 1; sleep 1
+xdotool mousemove 373 282 click 1; sleep 1
 typed "Mario Rossi"; typed "abcde"; typed "31/12/2026"; typed "10.5"; typed "2"
 xdotool key space; sleep 0.5; xdotool key Tab; sleep 0.3; xdotool key Tab; sleep 0.3; xdotool key space; sleep 0.5
 xdotool key Tab; sleep 0.3; xdotool key Tab; sleep 0.3; xdotool key space; sleep 1
@@ -140,7 +140,7 @@ xdotool key ctrl+shift+s; sleep 4; xdotool key Escape; xdotool key Home; sleep 3
 import -window root "$out/35-filled.png"
 filled="$(python3 .github/fields.py "$forms/form filled.pdf" || true)"; echo "$filled"
 cmp tests/data/form.pdf "$forms/form.pdf"
-xdotool mousemove 330 354 click 1; sleep 1; xdotool key ctrl+a; xdotool type --delay 40 "soon"; xdotool key Return; sleep 1
+xdotool mousemove 330 368 click 1; sleep 1; xdotool key ctrl+a; xdotool type --delay 40 "soon"; xdotool key Return; sleep 1
 import -window root "$out/36-refused.png"
 xdotool mousemove 896 39 click 1; sleep 2
 import -window root "$out/37-question.png"
@@ -161,14 +161,14 @@ rotated="$(python3 -c "import sys, pypdf; print([p.rotation for p in pypdf.PdfRe
 cp tests/data/sample.pdf "$forms/noted.pdf"
 "$app" "$forms/noted.pdf" >> "$out/log.txt" 2>&1 & pid=$!; sleep 10
 xdotool windowactivate --sync "$(xdotool search --onlyvisible --class velina | head -1)" || true
-xdotool mousemove 137 280 mousedown 1; sleep 0.5; xdotool mousemove 300 280; sleep 0.5; xdotool mousemove 480 280 mouseup 1; sleep 2
+xdotool mousemove 137 294 mousedown 1; sleep 0.5; xdotool mousemove 300 294; sleep 0.5; xdotool mousemove 480 294 mouseup 1; sleep 2
 xdotool click 3; sleep 1
 import -window root "$out/41-menu.png"
 xdotool key Escape; sleep 1
-xdotool key h; sleep 2; xdotool mousemove 200 280 click 1; sleep 1; xdotool type --delay 60 "mine"; sleep 1
+xdotool key h; sleep 2; xdotool mousemove 200 294 click 1; sleep 1; xdotool type --delay 60 "mine"; sleep 1
 import -window root "$out/42-note.png"
 xdotool key Escape; sleep 1; xdotool key d; sleep 1
-xdotool mousemove 200 700 mousedown 1; sleep 0.3; xdotool mousemove 300 720; sleep 0.3; xdotool mousemove 400 740 mouseup 1; sleep 3
+xdotool mousemove 200 714 mousedown 1; sleep 0.3; xdotool mousemove 300 734; sleep 0.3; xdotool mousemove 400 754 mouseup 1; sleep 3
 xdotool key Escape; sleep 1; xdotool key ctrl+s; sleep 3
 import -window root "$out/43-saved.png"
 xdotool key ctrl+q; wait $pid || true
@@ -203,9 +203,9 @@ printed="$(python3 -c "import sys, pypdf; print([[round(float(v)) for v in p.med
 # A link to a note half way down the last page, and back.
 "$app" "$PWD/tests/data/links.pdf" >> "$out/log.txt" 2>&1 & pid=$!; sleep 10
 xdotool windowactivate --sync "$(xdotool search --onlyvisible --class velina | head -1)" || true
-xdotool mousemove 200 310; sleep 2
+xdotool mousemove 200 324; sleep 2
 import -window root "$out/39-link-address.png"
-xdotool mousemove 200 250 click 1; sleep 2
+xdotool mousemove 200 264 click 1; sleep 2
 import -window root "$out/40-link-followed.png"
 xdotool key ctrl+q; wait $pid || true
 followed="$(python3 -c "import json; print([e['place']['page'] for f, e in json.load(open('$VELINA_HOME/places.json')).items() if f.endswith('links.pdf')])")"; echo "link to $followed"

@@ -1,6 +1,7 @@
 //! The window: one bar at the top and the pages under it, one after the other.
 
 mod bars;
+mod dialogs;
 mod forms;
 mod links;
 mod marks;
@@ -22,7 +23,9 @@ use crate::spread::{Rows, Spread};
 use crate::tone::Tone;
 use crate::turn::Turn;
 use crate::zoom::{Zoom, page_size};
+use dialogs::Dialog;
 use gpui_kit::component::input::{self, Input, InputEvent, InputState};
+use gpui_kit::component::menu::AppMenuBar;
 use gpui_kit::component::{TitleBar, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -102,11 +105,26 @@ gpui_kit::actions!(
         FindNext,
         FindPrevious,
         CopyText,
-        Dismiss
+        Dismiss,
+        Preferences,
+        Shortcuts,
+        Website,
+        About,
+        LightPaper,
+        LightSepia,
+        LightNight,
+        Minimize,
+        ZoomWindow
     ]
 );
 
+/// Opens one of the files read lately, by its place in the list.
+#[derive(Clone, Debug, PartialEq, gpui_kit::Action)]
+#[action(namespace = velina, no_json)]
+pub struct OpenRecent(pub usize);
+
 const CONTEXT: &str = "Velina";
+const WEBSITE: &str = "https://github.com/echidistanti/velina";
 /// Room on each side of a page, and between two pages.
 const MARGIN: f32 = 24.0;
 const GAP: f32 = 12.0;
@@ -206,6 +224,9 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(key("shift-f3", "shift-cmd-g"), FindPrevious, here),
         KeyBinding::new(command!("c"), CopyText, pages),
         KeyBinding::new("escape", Dismiss, Some(CONTEXT)),
+        KeyBinding::new(command!(","), Preferences, here),
+        #[cfg(target_os = "macos")]
+        KeyBinding::new("cmd-m", Minimize, Some(CONTEXT)),
     ]);
 }
 
@@ -297,6 +318,12 @@ pub struct Velina {
     noting: notes::Noting,
     /// The panel for printing, while it is open.
     printing: Option<Box<printing::Printing>>,
+    /// The menus of the window, where the system has none of its own, and what they were last made from.
+    menu: Entity<AppMenuBar>,
+    menu_state: Option<menu::MenuState>,
+    /// Settings, shortcuts or about, while one of them is open.
+    dialog: Option<Dialog>,
+    dialog_focus: FocusHandle,
     page_field: Entity<InputState>,
     /// While only the page is shown, full screen: the zoom to go back to.
     presenting: Option<Zoom>,
@@ -399,6 +426,10 @@ impl Velina {
             linking,
             noting: notes::Noting::default(),
             printing: None,
+            menu: AppMenuBar::new(cx),
+            menu_state: None,
+            dialog: None,
+            dialog_focus: cx.focus_handle(),
             page_field,
             presenting: None,
             goto: None,
@@ -791,7 +822,7 @@ impl Velina {
         let room_h = if known.height > px(0.0) {
             known.height
         } else {
-            window.viewport_size().height - px(look::SHADOW + 78.0)
+            window.viewport_size().height - px(look::SHADOW + 92.0)
         };
         // Full screen with the page alone, the room is the whole window.
         let (room_w, room_h) = if self.presenting.is_some() {
@@ -1131,7 +1162,6 @@ impl Velina {
         } else {
             (Caption::Maximize, w.maximize)
         };
-        let left = self.strip(p, cx);
         let app = cx.entity().downgrade();
         let buttons = h_flex()
             .h_full()
@@ -1155,11 +1185,41 @@ impl Velina {
                     let _ = app.update(cx, |app, cx| app.close_window(window, cx));
                 },
             ));
+        let mac = cfg!(target_os = "macos");
+        let wide = window.viewport_size().width * (16.0 / f32::from(window.rem_size()));
+        // With more files, their names are in the tabs under the toolbar.
+        let one = self.tabs.upgrade().is_none_or(|tabs| tabs.read(cx).count() <= 1);
+        let name = self.name.clone().filter(|_| one).map(|name| {
+            // The Mac shows the name of the document alone, as its own windows do.
+            text(name, 13.0, if mac { p.text } else { p.muted })
+                .when(mac, |s| s.font_weight(gpui_kit::FontWeight::SEMIBOLD))
+                .min_w_0()
+                .pl(u(8.0))
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
+        });
+        let left = h_flex()
+            .h_full()
+            .flex_1()
+            .min_w_0()
+            .gap(u(7.0))
+            // The menus take the click for themselves, or it would move the window. macOS has them at the top of the
+            // screen.
+            .when(!mac, |s| {
+                s.pl(u(5.0))
+                    .child(img(SharedString::from("velina/mark.svg")).size(u(16.0)).flex_shrink_0())
+                    .when(wide >= px(640.0), |s| {
+                        s.child(text("Velina", 13.0, p.muted).flex_shrink_0())
+                    })
+                    .child(div().h(u(28.0)).w(u(300.0)).flex_shrink_0().child(self.menu.clone()))
+            })
+            .children(name);
         TitleBar::new()
             .window_controls(false)
             .bg(p.title)
             .border_color(p.title)
-            .h(u(38.0))
+            .h(u(34.0))
             .child(
                 h_flex()
                     .size_full()
@@ -1237,6 +1297,7 @@ impl Render for Velina {
         self.follow(cx);
         self.follow_field(window, cx);
         self.follow_links(window, cx);
+        self.sync_menus(window, cx);
         let body = match &self.state {
             State::Open(doc) => {
                 let here = self.here();
@@ -1270,8 +1331,14 @@ impl Render for Velina {
         };
         let bars = (!presenting).then(|| {
             let title = self.bar(window, cx).into_any_element();
-            [Some(title), Some(self.toolbar(window, cx)), self.pens_bar(window, cx)]
+            [
+                Some(title),
+                Some(self.toolbar(window, cx)),
+                self.tab_row(p, cx),
+                self.pens_bar(window, cx),
+            ]
         });
+        let dialog = self.dialog_card(p, cx);
         let print = self.print_card(p, window, cx);
         let mut column = self.side(p, cx);
         let notice = self.notice(p);
@@ -1295,6 +1362,20 @@ impl Render for Velina {
                 cx.listener(|app, _, window, cx| app.release_side(window, cx)),
             )
             .on_action(cx.listener(|app, _: &Open, window, cx| app.choose(window, cx)))
+            .on_action(cx.listener(|app, recent: &OpenRecent, window, cx| {
+                if let Some(file) = app.recents.get(recent.0).cloned() {
+                    app.take(vec![file], window, cx);
+                }
+            }))
+            .on_action(cx.listener(|app, _: &Preferences, window, cx| app.open_dialog(Dialog::Settings, window, cx)))
+            .on_action(cx.listener(|app, _: &Shortcuts, window, cx| app.open_dialog(Dialog::Shortcuts, window, cx)))
+            .on_action(cx.listener(|app, _: &About, window, cx| app.open_dialog(Dialog::About, window, cx)))
+            .on_action(|_: &Website, _, cx| cx.open_url(WEBSITE))
+            .on_action(|_: &LightPaper, _, cx| menu::set(|s| s.tone = Tone::ALL[0], cx))
+            .on_action(|_: &LightSepia, _, cx| menu::set(|s| s.tone = Tone::ALL[1], cx))
+            .on_action(|_: &LightNight, _, cx| menu::set(|s| s.tone = Tone::ALL[2], cx))
+            .on_action(|_: &Minimize, window, _| window.minimize_window())
+            .on_action(|_: &ZoomWindow, window, _| window.zoom_window())
             .on_action(|_: &Quit, _, cx| crate::quit(cx))
             .on_action(cx.listener(|app, _: &CloseWindow, window, cx| app.close_window(window, cx)))
             .on_action(cx.listener(|app, _: &CloseTab, window, cx| app.close(window, cx)))
@@ -1447,6 +1528,7 @@ impl Render for Velina {
             .children(question)
             .children(naming)
             .children(print)
+            .children(dialog)
             .on_drag_move(cx.listener(|app, e: &DragMoveEvent<ExternalPaths>, _, cx| {
                 let pictures = e.drag(cx).paths().iter().all(|path| app.takes_picture(path));
                 if app.dropping != pictures {

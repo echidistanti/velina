@@ -117,6 +117,9 @@ pub struct Pal {
     pub text: Hsla,
     pub muted: Hsla,
     pub title: Hsla,
+    /// Under the buttons of the toolbar, and under the pointer there.
+    pub soft: Hsla,
+    pub soft_hover: Hsla,
     pub hover: Hsla,
     pub pressed: Hsla,
     /// The accent as text or outline.
@@ -149,6 +152,8 @@ fn palette(dark: bool, accent: Accent) -> Pal {
             text: c(0xe8eaec),
             muted: c(0x9ba1a7),
             title: c(0x0f1011),
+            soft: c(0x2f3336),
+            soft_hover: c(0x3b4044),
             hover: c(0x34383b),
             pressed: c(0x4c5258),
             accent: pages[0],
@@ -169,6 +174,8 @@ fn palette(dark: bool, accent: Accent) -> Pal {
             text: c(0x1c1e20),
             muted: c(0x555b61),
             title: c(0xe0e2e4),
+            soft: c(0xe3e5e8),
+            soft_hover: c(0xd3d7da),
             // Dark enough to be seen on the title bar too.
             hover: c(0xcfd4d7),
             pressed: c(0xbec5c9),

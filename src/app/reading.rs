@@ -284,6 +284,9 @@ impl Velina {
 
     /// Escape: leaves the field being filled, or the presentation, or the search, or full screen, or lets the selection go.
     pub(super) fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.close_dialog(window, cx) {
+            return;
+        }
         // A question before all the rest, which is under it.
         if self.close_print(window, cx)
             || (self.filling.asking && self.dismiss_form(window, cx))
@@ -583,7 +586,7 @@ impl Velina {
     }
 
     /// The field to find, at the end of the toolbar, with what was found and the way through it.
-    pub(super) fn find_box(&self, arrows: bool, p: Pal, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn find_box(&self, arrows: bool, wide: f32, p: Pal, cx: &mut Context<Self>) -> AnyElement {
         let w = self.words;
         let r = &self.reading;
         let read_all = r.texts.len() + r.far.len() >= r.count;
@@ -606,23 +609,33 @@ impl Velina {
             .aria_label(w.find)
             .px(u(8.0))
             .py(px(0.0))
-            .rounded(px(6.0))
+            .rounded(px(10.0))
             .bg(p.field)
+            .prefix(icon("find", 16.0, p.muted).flex_shrink_0())
             .cleanable(true)
             .text_size(u(13.0));
         h_flex()
             .min_w_0()
             .gap(u(2.0))
-            .child(icon("find", 16.0, p.muted).flex_shrink_0().mr(u(4.0)))
-            .child(div().w(u(180.0)).min_w(u(80.0)).child(Styled::h(field, u(28.0))))
+            .child(div().w(u(wide)).min_w(u(80.0)).child(Styled::h(field, u(34.0))))
             .children(status.map(|status| text(status, 12.0, p.muted).px(u(4.0)).flex_shrink_0()))
             .when(arrows, |s| {
-                s.child(self.tool("previous", "up", w.previous, None, p, cx, |app, _, cx| {
-                    app.step_match(false, cx)
-                }))
-                .child(self.tool("next", "down", w.next, None, p, cx, |app, _, cx| {
-                    app.step_match(true, cx)
-                }))
+                s.child(
+                    h_flex()
+                        .h(u(34.0))
+                        .px(u(1.0))
+                        .flex_shrink_0()
+                        .rounded_full()
+                        .bg(p.soft)
+                        .child(
+                            self.pill("previous", "up", w.previous, None, true, p, cx, |app, _, cx| {
+                                app.step_match(false, cx)
+                            }),
+                        )
+                        .child(self.pill("next", "down", w.next, None, true, p, cx, |app, _, cx| {
+                            app.step_match(true, cx)
+                        })),
+                )
             })
             .into_any_element()
     }
