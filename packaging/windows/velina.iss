@@ -57,8 +57,13 @@ Root: HKA; Subkey: "Software\Classes\Velina.cbr\DefaultIcon"; ValueType: string;
 Root: HKA; Subkey: "Software\Classes\Velina.cbr\shell\open\command"; ValueType: string; ValueData: """{app}\velina.exe"" ""%1"""
 Root: HKA; Subkey: "Software\Classes\.cbr\OpenWithProgids"; ValueType: string; ValueName: "Velina.cbr"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKA; Subkey: "Software\Velina\Capabilities\FileAssociations"; ValueType: string; ValueName: ".cbr"; ValueData: "Velina.cbr"
+Root: HKA; Subkey: "Software\Classes\Velina.epub"; ValueType: string; ValueData: "Book"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\Velina.epub\DefaultIcon"; ValueType: string; ValueData: "{app}\icon.ico"
+Root: HKA; Subkey: "Software\Classes\Velina.epub\shell\open\command"; ValueType: string; ValueData: """{app}\velina.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\.epub\OpenWithProgids"; ValueType: string; ValueName: "Velina.epub"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Velina\Capabilities\FileAssociations"; ValueType: string; ValueName: ".epub"; ValueData: "Velina.epub"
 Root: HKA; Subkey: "Software\Velina\Capabilities"; ValueType: string; ValueName: "ApplicationName"; ValueData: "Velina"
-Root: HKA; Subkey: "Software\Velina\Capabilities"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "A PDF and comic reader"
+Root: HKA; Subkey: "Software\Velina\Capabilities"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "A reader of PDFs, books and comics"
 Root: HKA; Subkey: "Software\Velina"; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueName: "Velina"; ValueData: "Software\Velina\Capabilities"; Flags: uninsdeletevalue
 

@@ -26,7 +26,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, Decorations, px, size};
 use std::path::PathBuf;
 
-const START: [f32; 2] = [960.0, 1000.0];
+const START: [f32; 2] = [900.0, 1000.0];
 const MIN: [f32; 2] = [480.0, 400.0];
 
 /// A window with its files, or an empty one.

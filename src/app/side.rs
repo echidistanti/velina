@@ -19,7 +19,7 @@ use std::ops::Range;
 use std::sync::{Arc, mpsc};
 
 /// How wide the column is until it is pulled, and the least and the most it can be.
-pub const COLUMN: (f32, f32, f32) = (240.0, 210.0, 480.0);
+pub const COLUMN: (f32, f32, f32) = (220.0, 210.0, 480.0);
 /// The pictures kept before and after the ones in view.
 const KEPT: usize = 40;
 

@@ -154,5 +154,5 @@ jobs:
       - run: |
           v="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
           if [ "$GITHUB_REF_TYPE" = tag ]; then test "$GITHUB_REF_NAME" = "v$v"; fi
-          for f in x86_64.AppImage x86_64.AppImage.zsync windows-x64.zip setup.exe macos-arm64.zip; do test -f "dist/Velina-$v-$f"; done
+          for f in x86_64.AppImage x86_64.AppImage.zsync windows-x64.7z setup.exe macos-arm64.zip; do test -f "dist/Velina-$v-$f"; done
           gh release create "v$v" dist/* --target "$GITHUB_SHA" --title "Velina $v" --notes-file "docs/notes/$v.md"

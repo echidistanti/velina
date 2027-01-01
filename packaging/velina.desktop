@@ -1,14 +1,14 @@
 [Desktop Entry]
 Type=Application
 Name=Velina
-GenericName=PDF Reader
-GenericName[it]=Lettore PDF
-Comment=Read PDF documents and comics
-Comment[it]=Leggi documenti PDF e fumetti
+GenericName=PDF and Book Reader
+GenericName[it]=Lettore di PDF e libri
+Comment=Read PDF documents, books and comics
+Comment[it]=Leggi documenti PDF, libri e fumetti
 Exec=velina %F
 Icon=velina
 Categories=Office;Viewer;
-Keywords=pdf;reader;comic;cbz;cbr;fumetti;
-MimeType=application/pdf;application/vnd.comicbook+zip;application/vnd.comicbook-rar;application/x-cbz;application/x-cbr;
+Keywords=pdf;reader;epub;ebook;comic;cbz;cbr;fumetti;
+MimeType=application/pdf;application/epub+zip;application/vnd.comicbook+zip;application/vnd.comicbook-rar;application/x-cbz;application/x-cbr;
 StartupWMClass=velina
 Terminal=false
