@@ -6,7 +6,8 @@ python packaging\licences.py target\THIRD-PARTY.txt x86_64-pc-windows-msvc
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 New-Item -ItemType Directory -Force target\portable | Out-Null
 Copy-Item target\release\velina.exe, LICENSE-MIT, LICENSE-APACHE, NOTICE, target\THIRD-PARTY.txt, README.md target\portable
-7z a -mx=9 "dist\Velina-$v-windows-x64.7z" .\target\portable\*
+# The filter it would choose by itself is not known to every program that opens a 7z.
+7z a -mx=9 -mf=BCJ "dist\Velina-$v-windows-x64.7z" .\target\portable\*
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
 if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
