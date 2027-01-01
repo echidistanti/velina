@@ -62,7 +62,7 @@ pub struct Filling {
     /// On the field one is at, when nothing is being typed in it. The Tab key comes into the form through it.
     pub focus: FocusHandle,
     /// On the first answer to the question before closing.
-    ask: FocusHandle,
+    pub(super) ask: FocusHandle,
     at: Option<usize>,
     /// The field the Tab key would start from.
     entry: Option<usize>,
@@ -82,7 +82,7 @@ pub struct Filling {
     before: Vec<Step>,
     after: Vec<Step>,
     /// The question before closing is on screen.
-    asking: bool,
+    pub(super) asking: bool,
     /// The window closes once the copy is saved.
     closing: bool,
     saving: bool,
