@@ -831,29 +831,28 @@ impl Flow<'_> {
         if many == 0 {
             return;
         }
-        let letters = |cell: &Node| {
-            cell.descendants()
-                .filter_map(|n| n.text().filter(|_| n.is_text()))
-                .map(str::len)
-                .sum()
-        };
-        let asks: Vec<f64> = (0..many)
+        let gap = 8.0_f64.min(self.wide / many as f64 * 0.2);
+        // For each column how many letters it has at most, and how wide its longest word is, more or less.
+        let asks: Vec<(f64, f64)> = (0..many)
             .map(|ix| {
-                let most: usize = rows
-                    .iter()
-                    .filter_map(|row| row.get(ix))
-                    .map(letters)
-                    .max()
-                    .unwrap_or(0);
-                most.clamp(6, 50) as f64
+                let (mut most, mut long) = (6, 1);
+                for cell in rows.iter().filter_map(|row| row.get(ix)) {
+                    let words: String = cell
+                        .descendants()
+                        .filter_map(|n| n.text().filter(|_| n.is_text()))
+                        .collect();
+                    most = words.len().clamp(most, 50);
+                    long = words.split_whitespace().map(str::len).fold(long, usize::max);
+                }
+                (most as f64, long as f64 * style.size * 0.58 + gap)
             })
             .collect();
-        let whole: f64 = asks.iter().sum();
-        let gap = 8.0_f64.min(self.wide / many as f64 * 0.2);
+        let (whole, least) = asks.iter().fold((0.0, 0.0), |sum, ask| (sum.0 + ask.0, sum.1 + ask.1));
+        let spare = (self.wide - least).max(0.0);
         for row in rows {
             let (mut out, mut x, mut tall) = (Row::default(), self.x, Vec::new());
-            for (cell, asked) in row.into_iter().zip(&asks) {
-                let wide = self.wide * asked / whole;
+            for (cell, (most, long)) in row.into_iter().zip(&asks) {
+                let wide = long * (self.wide / least).min(1.0) + spare * most / whole;
                 let mut flow = Flow {
                     press: &mut *self.press,
                     zip: &mut *self.zip,
