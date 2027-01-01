@@ -33,7 +33,7 @@ pub struct Reading {
     far: HashMap<usize, Letters>,
     count: usize,
     field: Entity<InputState>,
-    query: String,
+    pub(super) query: String,
     matches: HashMap<usize, Vec<Range<usize>>>,
     current: Option<At>,
     selection: Option<Selection>,
