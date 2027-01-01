@@ -240,7 +240,22 @@ import -window root "$out/24-cbr-alone.png"
 xdotool key Escape; sleep 3; xdotool key ctrl+q; wait $pid || true; sleep 1
 echo "left behind: $(ls -d /tmp/velina-*/ 2> /dev/null | grep -v velina-home || true)"
 
+# Two books and a PDF in a window: a tab each, a bookmark in the second chapter, one tab closed with its key, and a colour.
+cp tests/data/book.epub "$forms/other.epub"
+echo '{"accent":"Violet"}' > "$VELINA_HOME/settings.json"
+"$app" "$PWD/tests/data/book.epub" "$PWD/tests/data/sample.pdf" "$forms/other.epub" >> "$out/log.txt" 2>&1 & pid=$!; sleep 10
+xdotool windowactivate --sync "$(xdotool search --onlyvisible --class velina | head -1)" || true
+xdotool key End; sleep 2; xdotool key ctrl+d; sleep 1; xdotool key F9; sleep 3
+import -window root "$out/46-book.png"
+xdotool key ctrl+Tab; sleep 4; xdotool key ctrl+w; sleep 4
+import -window root "$out/47-tabs.png"
+xdotool key ctrl+q; wait $pid || true
+marked="$(python3 -c "import json; print([m['name'] for f, e in json.load(open('$VELINA_HOME/places.json')).items() if f.endswith('book.epub') for m in e.get('marks', [])])")"; echo "$marked"
+opened="$(python3 -c "import json; print(sorted(f.rsplit('/')[-1] for f in json.load(open('$VELINA_HOME/places.json')) if f.endswith('.epub')))")"; echo "$opened"
+
 # Last, so that the pictures are all there to look at.
+test "$marked" = "['Second chapter']"
+test "$opened" = "['book.epub', 'other.epub']"
 grep -q "line 3" <<< "$copied"
 grep -q "'/Highlight', 'mine'" <<< "$noted"; grep -q "'/Ink'" <<< "$noted"
 test "$told" = "-d Home -n 1 -t noted.pdf -o media=A4 -o sides=one-sided -o collate=true -o print-scaling=none -o fit-to-page=false"

@@ -2,7 +2,7 @@
 
 <h1 align="center">Velina</h1>
 
-<p align="center"><b>A PDF and comic reader for Linux, Windows and macOS, to read and to study with.</b><br>
+<p align="center"><b>A reader of PDFs, books and comics for Linux, Windows and macOS, to read and to study with.</b><br>
 Written in Rust. <i>Velina</i> is Italian for tissue paper: so thin that you see through it.</p>
 
 <p align="center">
@@ -22,12 +22,12 @@ Written in Rust. <i>Velina</i> is Italian for tissue paper: so thin that you see
 
 ### Download
 
-| | Velina 0.4.0 |
+| | Velina 0.5.0 |
 | --- | --- |
-| **Linux, AppImage** | [Velina-0.4.0-x86_64.AppImage](https://github.com/echidistanti/velina/releases/download/v0.4.0/Velina-0.4.0-x86_64.AppImage) |
-| **Windows, installer** | [Velina-0.4.0-setup.exe](https://github.com/echidistanti/velina/releases/download/v0.4.0/Velina-0.4.0-setup.exe) |
-| **Windows, portable** | [Velina-0.4.0-windows-x64.zip](https://github.com/echidistanti/velina/releases/download/v0.4.0/Velina-0.4.0-windows-x64.zip) |
-| **macOS, Apple Silicon** | [Velina-0.4.0-macos-arm64.zip](https://github.com/echidistanti/velina/releases/download/v0.4.0/Velina-0.4.0-macos-arm64.zip) |
+| **Linux, AppImage** | [Velina-0.5.0-x86_64.AppImage](https://github.com/echidistanti/velina/releases/download/v0.5.0/Velina-0.5.0-x86_64.AppImage) |
+| **Windows, installer** | [Velina-0.5.0-setup.exe](https://github.com/echidistanti/velina/releases/download/v0.5.0/Velina-0.5.0-setup.exe) |
+| **Windows, portable** | [Velina-0.5.0-windows-x64.7z](https://github.com/echidistanti/velina/releases/download/v0.5.0/Velina-0.5.0-windows-x64.7z) |
+| **macOS, Apple Silicon** | [Velina-0.5.0-macos-arm64.zip](https://github.com/echidistanti/velina/releases/download/v0.5.0/Velina-0.5.0-macos-arm64.zip) |
 
 [All releases](https://github.com/echidistanti/velina/releases) · [How to install it](#install) · [Keys](#keys)
 
@@ -38,7 +38,7 @@ Written in Rust. <i>Velina</i> is Italian for tissue paper: so thin that you see
 
 <table align="center">
   <tr>
-    <td align="center" width="25%"><h3>3</h3>formats<br><sub>PDF, CBZ and CBR</sub></td>
+    <td align="center" width="25%"><h3>4</h3>formats<br><sub>PDF, EPUB, CBZ and CBR</sub></td>
     <td align="center" width="25%"><h3>3</h3>lights for the page<br><sub>normal, sepia and night</sub></td>
     <td align="center" width="25%"><h3>1</h3>key for the page alone<br><sub>F5, for a presentation</sub></td>
     <td align="center" width="25%"><h3>8</h3>tools for your notes<br><sub>and they stay in the PDF</sub></td>
@@ -73,12 +73,21 @@ Type where the form wants it, go on with <kbd>Tab</kbd>, undo with <kbd>Ctrl</kb
   <img src="docs/print.png" width="80%" alt="The panel for printing, with a side of a booklet on the left and the choices on the right">
 </p>
 
+## Books too
+
+An EPUB is set on pages as it opens, so everything works as in a PDF: the contents, the words to find, two pages side by side, the page alone, printing. *Save as* makes a real PDF of it, where you can write your notes.
+
+Velina uses one typeface for all books, and leaves out their colours and the pictures in SVG. Books locked by who sold them cannot be opened, and those in Chinese, Japanese, Arabic and other scripts that need their own typefaces are not set yet: Velina says so.
+
 ## Why Velina
 
 - **It opens at once.** Pages are drawn as you reach them, and a comic is read one page at a time however big the file is. The memory they took is given back when you stop.
 - **It remembers.** Every file opens again where you left it, with its zoom, its layout and its rotation.
+- **Bookmarks.** <kbd>Ctrl</kbd>+<kbd>D</kbd> puts one where you are reading, with the name of the chapter, and you can rename it. They are yours and not of the file, so comics have them too.
+- **Tabs.** More files in a window, or a window each: it is in the options. A tab you are not looking at keeps no pictures in the memory.
+- **Your colour.** Seven to choose from, in the options.
 - **Two pages side by side.** With the cover on its own if you like, as a book or a comic wants.
-- **Contents, thumbnails and notes.** In a column on the left, one key away and as wide as you pull it.
+- **Pages, contents, notes and bookmarks.** In a column on the left, one key away and as wide as you pull it.
 - **The last files at hand.** With nothing open, the window shows the first pages of the last nine; they are drawn on the spot, and nothing of them is kept on the disk.
 - **Links and the way back.** Follow a link to a note, to a page or to the web, which tells its address first; <kbd>Alt</kbd>+<kbd>←</kbd> takes you back where you were.
 - **Find, select, copy.** All the matches are marked as the text is read.
@@ -99,8 +108,8 @@ What it does not do: change the text or the pages, sign digitally. In forms it d
 | System | File | How |
 | --- | --- | --- |
 | **Linux** | `Velina-<version>-x86_64.AppImage` | One file: make it executable with `chmod +x` and open it. [Gear Lever](https://github.com/mijorus/gearlever) can add it to the menu and keep it up to date, with the `.zsync` file beside it on the release. |
-| **Windows** | `Velina-<version>-setup.exe` | Installer, for all users or just for you. It adds Velina to *Open with* for PDF, CBZ and CBR files, and leaves the program that opens them now where it is. |
-| | `Velina-<version>-windows-x64.zip` | Portable: a single `velina.exe`. |
+| **Windows** | `Velina-<version>-setup.exe` | Installer, for all users or just for you. It adds Velina to *Open with* for PDF, EPUB, CBZ and CBR files, and leaves the program that opens them now where it is. |
+| | `Velina-<version>-windows-x64.7z` | Portable: a single `velina.exe`. Windows 11 opens the archive by itself, Windows 10 needs [7-Zip](https://www.7-zip.org). |
 | **macOS** | `Velina-<version>-macos-arm64.zip` | `Velina.app` for Apple Silicon (M1 and later). Unzip it and move it to *Applications*. The first start is refused: open *System Settings → Privacy & Security*, scroll to the line about Velina and press *Open Anyway*, once for each version. |
 
 ### macOS, from the Terminal
@@ -108,7 +117,7 @@ What it does not do: change the text or the pages, sign digitally. In forms it d
 A file downloaded with `curl` is not marked as coming from the internet, so macOS opens the app without the *Open Anyway* step. Paste this in the Terminal:
 
 ```sh
-v=0.4.0
+v=0.5.0
 curl -fLO "https://github.com/echidistanti/velina/releases/download/v$v/Velina-$v-macos-arm64.zip"
 ditto -x -k "Velina-$v-macos-arm64.zip" /Applications
 ```
@@ -144,7 +153,10 @@ On a Mac it is <kbd>⌘</kbd> in place of <kbd>Ctrl</kbd>, and the last column h
 | <kbd>Ctrl</kbd>+<kbd>R</kbd>, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>R</kbd> | Rotate right, rotate left | |
 | <kbd>Ctrl</kbd>+<kbd>F</kbd>, <kbd>F3</kbd>, <kbd>Shift</kbd>+<kbd>F3</kbd> | Find, next match, previous match | <kbd>⌘</kbd><kbd>F</kbd>, <kbd>⌘</kbd><kbd>G</kbd>, <kbd>⇧</kbd><kbd>⌘</kbd><kbd>G</kbd> |
 | <kbd>Alt</kbd>+<kbd>←</kbd>, <kbd>Alt</kbd>+<kbd>→</kbd> | Back and forward between jumps | <kbd>⌘</kbd><kbd>[</kbd>, <kbd>⌘</kbd><kbd>]</kbd> |
-| <kbd>F9</kbd> | Thumbnails, contents and notes | <kbd>⌥</kbd><kbd>⌘</kbd><kbd>S</kbd> |
+| <kbd>Ctrl</kbd>+<kbd>D</kbd> | Put a bookmark, or take it away | |
+| <kbd>Ctrl</kbd>+<kbd>Tab</kbd>, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Tab</kbd> | Next tab, previous tab | <kbd>⌃</kbd><kbd>⇥</kbd>, <kbd>⌃</kbd><kbd>⇧</kbd><kbd>⇥</kbd> |
+| <kbd>Ctrl</kbd>+<kbd>W</kbd> | Close the tab, and the window with the last | |
+| <kbd>F9</kbd> | Pages, contents, notes and bookmarks | <kbd>⌥</kbd><kbd>⌘</kbd><kbd>S</kbd> |
 | <kbd>F11</kbd>, twice | Full screen, then the page alone | <kbd>⌃</kbd><kbd>⌘</kbd><kbd>F</kbd> |
 | <kbd>F5</kbd> | The page alone at once | <kbd>⇧</kbd><kbd>⌘</kbd><kbd>F</kbd> |
 

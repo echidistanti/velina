@@ -284,7 +284,9 @@ impl Velina {
 
     /// Escape: leaves the field being filled, or the presentation, or the search, or full screen, or lets the selection go.
     pub(super) fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // A question before all the rest, which is under it.
         if self.close_print(window, cx)
+            || (self.filling.asking && self.dismiss_form(window, cx))
             || self.dismiss_note(window, cx)
             || self.dismiss_form(window, cx)
             || self.dismiss_link(window, cx)
