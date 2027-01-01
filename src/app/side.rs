@@ -204,14 +204,21 @@ impl Velina {
             .aria_label(w.side)
             .flex()
             .flex_shrink_0()
-            .h(u(28.0))
-            .gap(u(2.0))
+            .h(u(32.0))
+            .gap(u(4.0))
             .child(self.tab("tab-pages", tab, Tab::Pages, w.thumbnails, p, cx))
             .when(text_too, |s| {
                 s.child(self.tab("tab-index", tab, Tab::Index, w.index, p, cx))
                     .child(self.tab("tab-notes", tab, Tab::Notes, w.notes, p, cx))
             })
             .child(self.tab("tab-marks", tab, Tab::Marks, w.marks, p, cx));
+        // The buttons have pictures alone: the name of the one chosen is written under them.
+        let chosen = match tab {
+            Tab::Pages => w.thumbnails,
+            Tab::Index => w.index,
+            Tab::Notes => w.notes,
+            Tab::Marks => w.marks,
+        };
         // A card that stands on the window.
         let card = v_flex()
             .size_full()
@@ -223,6 +230,13 @@ impl Velina {
             .border_color(p.line)
             .when(floating, |s| s.shadow_lg())
             .child(tabs)
+            .child(
+                text(chosen, 11.5, p.muted)
+                    .flex_shrink_0()
+                    .px(u(10.0))
+                    .pt(u(4.0))
+                    .font_weight(FontWeight::SEMIBOLD),
+            )
             .child(div().flex_1().min_h_0().w_full().pt(u(6.0)).child(body));
         Some(
             v_flex()
@@ -256,14 +270,18 @@ impl Velina {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let on = now == tab;
+        let picture = match tab {
+            Tab::Pages => "pages",
+            Tab::Index => "index",
+            Tab::Notes => "notes",
+            Tab::Marks => "bookmark",
+        };
         let app = cx.entity().downgrade();
         press(
             look::control(id, Role::Tab, name, true, p)
                 .relative()
-                // Each as wide as its name asks, and the rest shared out.
-                .flex_auto()
+                .flex_1()
                 .min_w_0()
-                .px(u(3.0))
                 .h_full()
                 .flex()
                 .items_center()
@@ -273,9 +291,9 @@ impl Velina {
                 .when(on, |s| s.bg(p.soft))
                 .when(!on, |s| s.hover(move |s| s.bg(p.hover)))
                 .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-                .child(text(name, 12.5, if on { p.text } else { p.muted }).whitespace_nowrap()),
+                .child(icon(picture, 18.0, if on { p.text } else { p.muted })),
             true,
-            None,
+            Some(name.into()),
             move |_, _, cx| {
                 // Nothing to do if the window is already gone.
                 let _ = app.update(cx, |app, cx| app.show_side(Some(tab), cx));

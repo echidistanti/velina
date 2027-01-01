@@ -1189,20 +1189,19 @@ impl Velina {
         let wide = window.viewport_size().width * (16.0 / f32::from(window.rem_size()));
         // With more files, their names are in the tabs under the toolbar.
         let one = self.tabs.upgrade().is_none_or(|tabs| tabs.read(cx).count() <= 1);
-        // The library's bar does not shrink what is in it, so the name is given the room the rest leaves: menus and
-        // buttons, and the shadow some desktops count in the window. Without it the close button would be pushed out.
-        let taken = match (mac, wide >= px(640.0)) {
-            (true, _) => 110.0,
-            (false, false) => 530.0,
-            (false, true) => 585.0,
+        // The name stands in the middle of the window, so each side of it keeps the room of the wider of the two: icon and
+        // menus, or on the Mac the three lights. Some desktops also count a shadow in the window.
+        let side = match (mac, wide >= px(640.0)) {
+            (true, _) => 90.0,
+            (false, false) => 300.0,
+            (false, true) => 350.0,
         };
-        let room = f32::from(wide) - taken;
+        let room = f32::from(wide) - 2.0 * side - if mac { 0.0 } else { 40.0 };
         let name = self.name.clone().filter(|_| one && room >= 40.0).map(|name| {
             // The Mac shows the name of the document alone, as its own windows do.
             text(name, 13.0, if mac { p.text } else { p.muted })
                 .when(mac, |s| s.font_weight(gpui_kit::FontWeight::SEMIBOLD))
                 .max_w(u(room))
-                .pl(u(8.0))
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .text_ellipsis()
@@ -1221,9 +1220,8 @@ impl Velina {
                         s.child(text("Velina", 13.0, p.muted).flex_shrink_0())
                     })
                     .child(div().h(u(28.0)).w(u(300.0)).flex_shrink_0().child(self.menu.clone()))
-            })
-            .children(name);
-        TitleBar::new()
+            });
+        let bar = TitleBar::new()
             .window_controls(false)
             .bg(p.title)
             .border_color(p.title)
@@ -1234,7 +1232,21 @@ impl Velina {
                     .justify_between()
                     .child(left)
                     .child(h_flex().h_full().flex_shrink_0().when(ours, |s| s.child(buttons))),
-            )
+            );
+        // Over the bar and not in it, which would centre it in what the padding and the buttons leave. It takes no
+        // press, so the window is still moved from there.
+        div().relative().flex_shrink_0().child(bar).children(name.map(|name| {
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .w_full()
+                .h(u(34.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(name)
+        }))
     }
 }
 
