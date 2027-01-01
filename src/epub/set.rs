@@ -341,12 +341,12 @@ impl Press {
         } in &row.fills
         {
             let top = self.down + down;
-            // A little more, or a thread of light would be seen between one row and the next.
+            // A little more, or a thread of light would be seen between one and the next.
             let high = (high.unwrap_or(row.high) + 0.3).min(ROOM.1 + PAD - top);
             let (x, y) = (AROUND.0 + x, PAGE.1 - AROUND.1 - top - high);
             let colour = ink(*colour);
             self.ink
-                .extend(format!("{colour} rg {x:.2} {y:.2} {wide:.2} {high:.2} re f\n").bytes());
+                .extend(format!("{colour} rg {x:.2} {y:.2} {:.2} {high:.2} re f\n", wide + 0.3).bytes());
         }
     }
 

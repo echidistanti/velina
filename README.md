@@ -77,7 +77,7 @@ Type where the form wants it, go on with <kbd>Tab</kbd>, undo with <kbd>Ctrl</kb
 
 An EPUB is set on pages as it opens, so everything works as in a PDF: the contents, the words to find, two pages side by side, the page alone, printing. *Save as* makes a real PDF of it, where you can write your notes.
 
-Velina uses one typeface for all books, and leaves out their colours and the pictures in SVG. Books locked by who sold them cannot be opened, and those in Chinese, Japanese, Arabic and other scripts that need their own typefaces are not set yet: Velina says so.
+It keeps the colours of the book and the typefaces it brings with it, if their makers let them be embedded; the page stays white, so that sepia and night work here too. Typefaces made for the web (WOFF) and pictures in SVG are left out. Books locked by who sold them cannot be opened, and those in Chinese, Japanese, Arabic and other scripts that need their own typefaces are not set yet: Velina says so.
 
 ## Why Velina
 
