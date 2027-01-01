@@ -22,12 +22,12 @@ Written in Rust. <i>Velina</i> is Italian for tissue paper: so thin that you see
 
 ### Download
 
-| | Velina 0.5.1 |
+| | Velina 0.6.0 |
 | --- | --- |
-| **Linux, AppImage** | [Velina-0.5.1-x86_64.AppImage](https://github.com/echidistanti/velina/releases/download/v0.5.1/Velina-0.5.1-x86_64.AppImage) |
-| **Windows, installer** | [Velina-0.5.1-setup.exe](https://github.com/echidistanti/velina/releases/download/v0.5.1/Velina-0.5.1-setup.exe) |
-| **Windows, portable** | [Velina-0.5.1-windows-x64.7z](https://github.com/echidistanti/velina/releases/download/v0.5.1/Velina-0.5.1-windows-x64.7z) |
-| **macOS, Apple Silicon** | [Velina-0.5.1-macos-arm64.zip](https://github.com/echidistanti/velina/releases/download/v0.5.1/Velina-0.5.1-macos-arm64.zip) |
+| **Linux, AppImage** | [Velina-0.6.0-x86_64.AppImage](https://github.com/echidistanti/velina/releases/download/v0.6.0/Velina-0.6.0-x86_64.AppImage) |
+| **Windows, installer** | [Velina-0.6.0-setup.exe](https://github.com/echidistanti/velina/releases/download/v0.6.0/Velina-0.6.0-setup.exe) |
+| **Windows, portable** | [Velina-0.6.0-windows-x64.7z](https://github.com/echidistanti/velina/releases/download/v0.6.0/Velina-0.6.0-windows-x64.7z) |
+| **macOS, Apple Silicon** | [Velina-0.6.0-macos-arm64.zip](https://github.com/echidistanti/velina/releases/download/v0.6.0/Velina-0.6.0-macos-arm64.zip) |
 
 [All releases](https://github.com/echidistanti/velina/releases) · [How to install it](#install) · [Keys](#keys)
 
@@ -117,7 +117,7 @@ What it does not do: change the text or the pages, sign digitally. In forms it d
 A file downloaded with `curl` is not marked as coming from the internet, so macOS opens the app without the *Open Anyway* step. Paste this in the Terminal:
 
 ```sh
-v=0.5.1
+v=0.6.0
 curl -fLO "https://github.com/echidistanti/velina/releases/download/v$v/Velina-$v-macos-arm64.zip"
 ditto -x -k "Velina-$v-macos-arm64.zip" /Applications
 ```
