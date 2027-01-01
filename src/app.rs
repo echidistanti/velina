@@ -1193,8 +1193,8 @@ impl Velina {
         // buttons, and the shadow some desktops count in the window. Without it the close button would be pushed out.
         let taken = match (mac, wide >= px(640.0)) {
             (true, _) => 110.0,
-            (false, false) => 490.0,
-            (false, true) => 545.0,
+            (false, false) => 530.0,
+            (false, true) => 585.0,
         };
         let room = f32::from(wide) - taken;
         let name = self.name.clone().filter(|_| one && room >= 40.0).map(|name| {
