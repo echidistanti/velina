@@ -819,7 +819,7 @@ impl Velina {
                     // Faint, not to hide what is on the page.
                     None => s.bg(p.accent.opacity(0.12)).hover(move |s| s.bg(p.accent.opacity(0.2))),
                 })
-                .when(ring, |s| s.border_2().border_color(look::on_page(self.toned)))
+                .when(ring, |s| s.border_2().border_color(look::on_page(self.toned, cx)))
                 .when(stop, |s| s.track_focus(&f.focus).key_context("Field"))
                 .when_some(field.tooltip.clone(), |s, tip| s.tooltip(look::tip(tip)));
             out.push(el.into_any_element());
@@ -985,6 +985,9 @@ impl Velina {
         self.path = Some(to);
         self.saved = None;
         self.remember();
+        // The copy has the same pages, and so the same bookmarks.
+        let marks = std::mem::take(&mut self.marks);
+        self.change_marks(|all| *all = marks, cx);
     }
 
     /// Closes the window, unless there is something to ask first.

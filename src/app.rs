@@ -3,6 +3,7 @@
 mod bars;
 mod forms;
 mod links;
+mod marks;
 mod menu;
 mod notes;
 mod printing;
@@ -15,7 +16,7 @@ use crate::draft::Stamp;
 use crate::epub;
 use crate::i18n::{Words, words};
 use crate::look::{self, Caption, Pal, caption_button, pal, press, text, u};
-use crate::memory::{self, Place, Settings};
+use crate::memory::{self, Mark, Place, Settings};
 use crate::spread::{Rows, Spread};
 use crate::tone::Tone;
 use crate::turn::Turn;
@@ -87,6 +88,7 @@ gpui_kit::actions!(
         TurnRight,
         TurnLeft,
         SidePanel,
+        Bookmark,
         Back,
         Forward,
         Present,
@@ -190,6 +192,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(key("alt-right", "cmd-]"), Forward, here),
         KeyBinding::new(key("f5", "shift-cmd-f"), Present, here),
         KeyBinding::new(key("f9", "alt-cmd-s"), SidePanel, here),
+        KeyBinding::new(command!("d"), Bookmark, here),
         KeyBinding::new(command!("f"), Find, here),
         KeyBinding::new(key("f3", "cmd-g"), FindNext, here),
         KeyBinding::new(key("shift-f3", "shift-cmd-g"), FindPrevious, here),
@@ -272,6 +275,7 @@ pub struct Velina {
     /// Where the reader left this file, until the pages are laid out and can be scrolled there.
     restore: Option<Place>,
     saved: Option<Place>,
+    marks: Vec<Mark>,
     saving: bool,
     password: Entity<InputState>,
     reading: reading::Reading,
@@ -303,8 +307,8 @@ impl Velina {
                 }
             }),
             cx.observe_window_appearance(window, |_, _, cx| {
-                let text = cx.global::<Settings>().text;
-                look::apply(look::system_dark(cx), text as f32 / 100.0, cx);
+                let settings = cx.global::<Settings>().clone();
+                look::apply(&settings, cx);
                 cx.notify();
             }),
             // Ctrl+Q ends the program without closing the windows first.
@@ -388,6 +392,7 @@ impl Velina {
             path: None,
             restore: None,
             saved: None,
+            marks: Vec::new(),
             saving: false,
             password,
             reading,
@@ -418,7 +423,8 @@ impl Velina {
 
     fn load(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         self.remember();
-        self.restore = memory::recall(&path);
+        let (place, marks) = memory::recall(&path).unzip();
+        (self.restore, self.marks) = (place, marks.unwrap_or_default());
         self.saved = self.restore.clone();
         self.zoom = self.restore.as_ref().map_or(Zoom::Width, |place| place.zoom);
         self.spread = self.restore.as_ref().map_or(Spread::One, |place| place.spread);
@@ -988,7 +994,7 @@ impl Velina {
         if let (Some(path), Some(place)) = (&self.path, self.place())
             && self.saved.as_ref() != Some(&place)
         {
-            if let Err(e) = memory::keep(path, place.clone()) {
+            if let Err(e) = memory::keep(path, place.clone(), |_| {}) {
                 eprintln!("Velina: cannot remember the page: {e}");
             }
             self.saved = Some(place);
@@ -1319,7 +1325,7 @@ impl Render for Velina {
             .on_action(cx.listener(|app, _: &PenPicture, window, cx| app.take_tool(Tool::Picture, window, cx)))
             .on_action(cx.listener(|app, _: &DeleteNote, window, cx| app.delete_picked(window, cx)))
             .on_action(cx.listener(|app, _: &ExportNotes, window, cx| app.export_notes(window, cx)))
-            .on_action(cx.listener(|app, _: &NameNotes, window, cx| app.ask_name(window, cx)))
+            .on_action(cx.listener(|app, _: &NameNotes, window, cx| app.ask_name(None, window, cx)))
             .on_action(cx.listener(|app, _: &NextField, window, cx| app.step_field(true, window, cx)))
             .on_action(cx.listener(|app, _: &PreviousField, window, cx| app.step_field(false, window, cx)))
             .on_action(cx.listener(|app, _: &PressField, window, cx| app.press_field(window, cx)))
@@ -1422,6 +1428,7 @@ impl Render for Velina {
                     app.toggle_side(cx);
                 }
             }))
+            .on_action(cx.listener(|app, _: &Bookmark, _, cx| app.toggle_mark(cx)))
             .on_action(cx.listener(|app, _: &Back, _, cx| app.go_back(true, cx)))
             .on_action(cx.listener(|app, _: &Forward, _, cx| app.go_back(false, cx)))
             .on_action(cx.listener(|app, _: &Present, window, cx| app.present(window, cx)))

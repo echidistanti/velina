@@ -19,7 +19,7 @@ use std::ops::Range;
 use std::sync::{Arc, mpsc};
 
 /// How wide the column is until it is pulled, and the least and the most it can be.
-pub const COLUMN: (f32, f32, f32) = (220.0, 190.0, 480.0);
+pub const COLUMN: (f32, f32, f32) = (240.0, 210.0, 480.0);
 /// The pictures kept before and after the ones in view.
 const KEPT: usize = 40;
 
@@ -28,6 +28,7 @@ pub enum Tab {
     Pages,
     Index,
     Notes,
+    Marks,
 }
 
 enum Small {
@@ -161,9 +162,9 @@ impl Velina {
             return None;
         }
         let w = self.words;
-        // A comic has no index: only the small pages, with no choice to make.
-        let indexed = matches!(&self.state, State::Open(doc) if doc.has_text());
-        let tab = if indexed { tab } else { Tab::Pages };
+        // A comic has neither an index nor notes.
+        let text_too = matches!(&self.state, State::Open(doc) if doc.has_text());
+        let tab = if text_too || tab == Tab::Marks { tab } else { Tab::Pages };
         let floating = self.floating;
         let app = cx.entity().downgrade();
         let pulled = self.pulling.is_some();
@@ -195,6 +196,7 @@ impl Velina {
             Tab::Pages => self.pages_list(cx),
             Tab::Index => self.index_list(p, cx),
             Tab::Notes => self.notes_list(p, cx),
+            Tab::Marks => self.marks_list(p, cx),
         };
         // The line under the tabs breaks where the one in use opens on what it shows.
         let end = || div().w(u(6.0)).flex_shrink_0().border_b_1().border_color(p.line);
@@ -208,9 +210,12 @@ impl Velina {
             .pt(u(6.0))
             .bg(p.title)
             .child(end())
-            .child(self.tab("tab-pages", Tab::Pages, w.thumbnails, p, cx))
-            .child(self.tab("tab-index", Tab::Index, w.index, p, cx))
-            .child(self.tab("tab-notes", Tab::Notes, w.notes, p, cx))
+            .child(self.tab("tab-pages", tab, Tab::Pages, w.thumbnails, p, cx))
+            .when(text_too, |s| {
+                s.child(self.tab("tab-index", tab, Tab::Index, w.index, p, cx))
+                    .child(self.tab("tab-notes", tab, Tab::Notes, w.notes, p, cx))
+            })
+            .child(self.tab("tab-marks", tab, Tab::Marks, w.marks, p, cx))
             .child(end());
         Some(
             v_flex()
@@ -222,16 +227,8 @@ impl Velina {
                 .border_r_1()
                 .border_color(p.line)
                 .when(floating, |s| s.absolute().top_0().left_0().shadow_lg().occlude())
-                .when(indexed, |s| s.child(tabs))
-                .when(!indexed, |s| s.pt(u(8.0)))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_h_0()
-                        .w_full()
-                        .when(indexed, |s| s.pt(u(6.0)))
-                        .child(body),
-                )
+                .child(tabs)
+                .child(div().flex_1().min_h_0().w_full().pt(u(6.0)).child(body))
                 .child(edge)
                 .into_any_element(),
         )
@@ -244,14 +241,24 @@ impl Velina {
         }
     }
 
-    fn tab(&self, id: &'static str, tab: Tab, name: &'static str, p: Pal, cx: &mut Context<Self>) -> AnyElement {
-        let on = self.side == Some(tab);
+    fn tab(
+        &self,
+        id: &'static str,
+        now: Tab,
+        tab: Tab,
+        name: &'static str,
+        p: Pal,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let on = now == tab;
         let app = cx.entity().downgrade();
         press(
             look::control(id, Role::Tab, name, true, p)
                 .relative()
-                .flex_1()
+                // Each as wide as its name asks, and the rest shared out.
+                .flex_auto()
                 .min_w_0()
+                .px(u(3.0))
                 .h_full()
                 .flex()
                 .items_center()

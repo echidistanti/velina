@@ -79,7 +79,7 @@ struct Asks {
 
 enum Piece {
     Words(String, Style),
-    PictureShown,
+    Picture(usize, (f64, f64)),
     Break,
 }
 
@@ -114,7 +114,7 @@ struct Word {
 enum What {
     /// With how much more room each space takes.
     Words(Run, f64),
-    PictureShown,
+    Picture(usize, (f64, f64)),
     Rule(f64),
 }
 

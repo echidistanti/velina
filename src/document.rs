@@ -241,6 +241,8 @@ pub struct Document {
     pub draft: Option<Draft>,
     /// Why the form cannot be filled, if so.
     pub barred: Option<Barred>,
+    /// A book, set on pages that are not in its file.
+    pub book: bool,
     /// How the file was when it was read.
     pub stamp: Stamp,
     turn: Turn,
@@ -266,6 +268,7 @@ impl Document {
     pub fn open(path: &Path, password: Option<&str>, drawn: async_channel::Sender<Drawn>) -> Result<Self, OpenError> {
         let stamp = stamp(path);
         let book = epub::open(path).map_err(OpenError::Invalid)?;
+        let a_book = book.is_some();
         let comic = match book {
             Some(_) => None,
             None => Comic::open(path).map_err(OpenError::Invalid)?,
@@ -382,6 +385,7 @@ impl Document {
             links,
             draft,
             barred,
+            book: a_book,
             stamp,
             turn: Turn::default(),
             path: path.to_owned(),

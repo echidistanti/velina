@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::document;
-use crate::look::icon;
+use crate::look::{Accent, icon};
 use crate::memory::Settings;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::Undo;
@@ -58,6 +58,7 @@ pub fn menu_bar(cx: &mut App) {
             line(),
             MenuItem::action(bare(w.find), Find),
             line(),
+            MenuItem::action(bare(w.mark), Bookmark),
             MenuItem::action(bare(w.pens), Pens),
             MenuItem::action(w.name_item, NameNotes),
         ]),
@@ -103,7 +104,7 @@ pub(super) fn set(change: impl FnOnce(&mut Settings), cx: &mut App) {
     if let Some(e) = trouble {
         eprintln!("Velina: cannot remember the settings: {e}");
     }
-    look::apply(look::system_dark(cx), settings.text as f32 / 100.0, cx);
+    look::apply(&settings, cx);
     cx.set_global(settings);
     cx.refresh_windows();
 }
@@ -167,6 +168,7 @@ impl Velina {
                         .menu_with_enable(bare(w.back), Box::new(Back), past)
                         .menu_with_enable(bare(w.forward), Box::new(Forward), ahead)
                         .menu_with_enable(bare(w.find), Box::new(Find), text_too)
+                        .menu(bare(w.mark), Box::new(Bookmark))
                         .separator()
                         // A menu with a mark opens on that, and not from the top, where it does not fit in the window:
                         // the ones with marks are all in menus of their own.
@@ -215,6 +217,26 @@ impl Velina {
                                     .on_click(move |_, _, cx| set(|s| s.text = size, cx)),
                             )
                         })
+                    })
+                    .submenu(w.options, window, cx, move |menu, _, _| {
+                        let tabs = PopupMenuItem::new(w.tabs)
+                            .checked(now.tabs)
+                            .on_click(move |_, _, cx| set(|s| s.tabs = !s.tabs, cx));
+                        let menu = menu.item(tabs).separator().label(w.accent);
+                        Accent::ALL
+                            .into_iter()
+                            .zip(w.accents.split(' '))
+                            .fold(menu, |menu, (accent, name)| {
+                                menu.item(
+                                    PopupMenuItem::element(move |_, _| {
+                                        let sample = div().size(u(12.0)).rounded_full().bg(accent.sample());
+                                        h_flex().gap(u(8.0)).child(sample).child(name)
+                                    })
+                                    .accessibility_label(name)
+                                    .checked(accent == now.accent)
+                                    .on_click(move |_, _, cx| set(|s| s.accent = accent, cx)),
+                                )
+                            })
                     })
             })
             .into_any_element()

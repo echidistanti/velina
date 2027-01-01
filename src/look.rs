@@ -1,5 +1,7 @@
-//! How the window looks. The greys and the shapes are those of Bollino, Stiva, Pressa and RenameBot; the teal is Velina's.
+//! How the window looks. The greys and the shapes are those of Bollino, Stiva, Pressa and RenameBot; the accent is the
+//! reader's choice, and teal until then.
 
+use crate::memory::Settings;
 use crate::tone::Tone;
 use gpui_kit::base::A11yDisabledExt as _;
 use gpui_kit::component::{ActiveTheme as _, Theme, ThemeMode, TitleBar, tooltip::Tooltip};
@@ -10,10 +12,72 @@ use gpui_kit::{
     WindowBounds, WindowControlArea, WindowDecorations, WindowOptions, canvas, div, font, point, px, relative, rems,
     rgb, size, svg, white,
 };
+use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
 /// The size of text the library calls one rem.
 const REM: f32 = 16.0;
+
+/// The colour of what is chosen, pressed or to be pressed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Accent {
+    #[default]
+    Teal,
+    Blue,
+    Violet,
+    Magenta,
+    Red,
+    Green,
+    Graphite,
+}
+
+/// The same colour for each of its uses: what these are, `Pal` says.
+struct Shades {
+    fill: u32,
+    fill_hover: u32,
+    /// In the dark window, and in the light one.
+    accent: [u32; 2],
+    dim: [u32; 2],
+    /// Seen on a white page in a dark window, and on a dark page in a light one.
+    caret: u32,
+}
+
+impl Accent {
+    pub const ALL: [Self; 7] = [
+        Self::Teal,
+        Self::Blue,
+        Self::Violet,
+        Self::Magenta,
+        Self::Red,
+        Self::Green,
+        Self::Graphite,
+    ];
+
+    /// As light as the teal, each of them: what is read on one is read on all.
+    const fn shades(self) -> Shades {
+        let (fill, fill_hover, accent, dim, caret) = match self {
+            Self::Teal => (0x0f6e66, 0x138178, [0x7fd4c9, 0x0d625b], [0x173c39, 0xd5efec], 0x2a958a),
+            Self::Blue => (0x265fa5, 0x2e70c0, [0x98c5ff, 0x215593], [0x24364d, 0xdbeafd], 0x3d83d9),
+            Self::Violet => (0x674ba4, 0x7858c0, [0xc6b5fe, 0x5b4293], [0x37304b, 0xeae5fb], 0x8b6ad8),
+            Self::Magenta => (0x96376a, 0xaf427d, [0xfea0cd, 0x86315f], [0x472b38, 0xfae1eb], 0xc75290),
+            Self::Red => (0x9f3735, 0xb9423f, [0xfea7a0, 0x8e312f], [0x4a2b29, 0xfde1de], 0xd2534e),
+            Self::Green => (0x366e39, 0x408144, [0x96d497, 0x2f6232], [0x253b26, 0xddeedd], 0x509554),
+            Self::Graphite => (0x5b6068, 0x6b707a, [0xbcc2cc, 0x50555c], [0x333539, 0xe7e9ec], 0x7d838d),
+        };
+        Shades {
+            fill,
+            fill_hover,
+            accent,
+            dim,
+            caret,
+        }
+    }
+
+    /// To be shown by: the one its button has.
+    pub fn sample(self) -> Hsla {
+        rgb(self.shades().fill_hover).into()
+    }
+}
 
 /// The colours in use.
 #[derive(Clone, Copy)]
@@ -37,16 +101,20 @@ pub struct Pal {
     /// Behind a selected row.
     pub dim: Hsla,
     pub warn: Hsla,
-    /// The main button, white on teal in both appearances.
+    /// The main button, with white on it in both appearances.
     pub fill: Hsla,
     pub fill_hover: Hsla,
+    /// The accent over a page at night, and over a white one: a page has its own light, whatever the window has.
+    pages: [Hsla; 2],
 }
 
 impl Global for Pal {}
 
-fn palette(dark: bool) -> Pal {
+fn palette(dark: bool, accent: Accent) -> Pal {
     let c = |hex: u32| -> Hsla { rgb(hex).into() };
-    let (fill, fill_hover) = (c(0x0f6e66), c(0x138178));
+    let shades = accent.shades();
+    let (fill, fill_hover) = (c(shades.fill), c(shades.fill_hover));
+    let (pages, dims) = (shades.accent.map(c), shades.dim.map(c));
     if dark {
         Pal {
             bg: c(0x1a1c1e),
@@ -60,11 +128,12 @@ fn palette(dark: bool) -> Pal {
             title: c(0x0f1011),
             hover: c(0x34383b),
             pressed: c(0x4c5258),
-            accent: c(0x7fd4c9),
-            dim: c(0x173c39),
+            accent: pages[0],
+            dim: dims[0],
             warn: c(0xe3a63c),
             fill,
             fill_hover,
+            pages,
         }
     } else {
         Pal {
@@ -80,11 +149,12 @@ fn palette(dark: bool) -> Pal {
             // Dark enough to be seen on the title bar too.
             hover: c(0xcfd4d7),
             pressed: c(0xbec5c9),
-            accent: c(0x0d625b),
-            dim: c(0xd5efec),
+            accent: pages[1],
+            dim: dims[1],
             warn: c(0x855600),
             fill,
             fill_hover,
+            pages,
         }
     }
 }
@@ -94,7 +164,7 @@ pub fn pal(cx: &App) -> Pal {
 }
 
 /// Whether the system is dark. `VELINA_APPEARANCE` answers for it, for the screenshots.
-pub fn system_dark(cx: &App) -> bool {
+fn system_dark(cx: &App) -> bool {
     match std::env::var("VELINA_APPEARANCE").as_deref() {
         Ok("dark") => true,
         Ok("light") => false,
@@ -110,9 +180,10 @@ pub fn u(pixels: f32) -> Rems {
     rems(pixels / REM)
 }
 
-/// Dresses the library in the colours of the window. Called again when the system changes appearance or the zoom does.
-pub fn apply(dark: bool, zoom: f32, cx: &mut App) {
-    let p = palette(dark);
+/// Dresses the library in the colours of the window. Called again when the system changes appearance, or the settings do.
+pub fn apply(settings: &Settings, cx: &mut App) {
+    let (dark, zoom) = (system_dark(cx), settings.text as f32 / 100.0);
+    let p = palette(dark, settings.accent);
     cx.set_global(p);
     Theme::change(if dark { ThemeMode::Dark } else { ThemeMode::Light }, None, cx);
     Theme::update(cx, |t| {
@@ -126,8 +197,7 @@ pub fn apply(dark: bool, zoom: f32, cx: &mut App) {
         t.window_border = p.line;
         t.input = p.edge;
         t.ring = p.accent;
-        // Seen on a white page in a dark window, and on a dark page in a light one.
-        t.caret = rgb(0x2a958a).into();
+        t.caret = rgb(settings.accent.shades().caret).into();
         t.selection = p.fill.opacity(if dark { 0.55 } else { 0.25 });
         t.muted = p.hover;
         t.muted_foreground = p.muted;
@@ -311,9 +381,9 @@ pub fn caption_button(
         )
 }
 
-/// The mark of what the keyboard is on, over a page: a page has its own light, whatever the window has.
-pub fn on_page(tone: Tone) -> Hsla {
-    rgb(if tone == Tone::Night { 0x7fd4c9 } else { 0x0d625b }).into()
+/// The mark of what the keyboard is on, over a page.
+pub fn on_page(tone: Tone, cx: &App) -> Hsla {
+    pal(cx).pages[usize::from(tone != Tone::Night)]
 }
 
 /// The outline of what is picked out, on something with a ground of its own. A shadow, so it takes no room and moves nothing.
@@ -465,5 +535,51 @@ pub fn stroke(window: &mut Window, points: &[Point<Pixels>], width: f32, color: 
     path.add_polygon(points, false);
     if let Ok(path) = path.build() {
         window.paint_path(path, color);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// How much lighter one is than the other, as WCAG counts it.
+    fn contrast(a: Hsla, b: Hsla) -> f32 {
+        let light = |c: Hsla| {
+            let c = c.to_rgb();
+            let [r, g, b] = [c.r, c.g, c.b].map(|v| {
+                if v <= 0.04045 {
+                    v / 12.92
+                } else {
+                    ((v + 0.055) / 1.055).powf(2.4)
+                }
+            });
+            0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05
+        };
+        let (a, b) = (light(a), light(b));
+        a.max(b) / a.min(b)
+    }
+
+    #[test]
+    fn every_accent_can_be_read() {
+        for accent in Accent::ALL {
+            for dark in [true, false] {
+                let p = palette(dark, accent);
+                for (ink, ground) in [
+                    (white(), p.fill),
+                    (white(), p.fill_hover),
+                    (p.accent, p.dim),
+                    (p.accent, p.panel),
+                    (p.accent, p.title),
+                    (p.text, p.dim),
+                ] {
+                    assert!(contrast(ink, ground) >= 4.5, "{accent:?}, dark: {dark}");
+                }
+                let caret: Hsla = rgb(accent.shades().caret).into();
+                assert!(
+                    contrast(caret, white()) >= 3.0 && contrast(caret, p.field) >= 3.0,
+                    "{accent:?}"
+                );
+            }
+        }
     }
 }

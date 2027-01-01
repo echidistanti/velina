@@ -244,7 +244,8 @@ pub struct Noting {
     /// What each mark is on, once found.
     phrases: HashMap<(usize, usize), SharedString>,
     list: UniformListScrollHandle,
-    naming: Option<(Entity<InputState>, Subscription)>,
+    /// The name being written: of who makes the notes, or of a bookmark.
+    naming: Option<(Entity<InputState>, Subscription, Option<usize>)>,
     /// The picture in hand, ready to be put down.
     picture: Option<Arc<Picture>>,
     /// The picture on a page that shows its corners.
@@ -309,13 +310,19 @@ impl Velina {
         if !doc.has_text() || self.presenting.is_some() {
             return false;
         }
-        let why = match &doc.draft {
-            Some(draft) if draft.notable => return true,
-            Some(_) => self.words.notes_forbidden,
-            None => self.words.notes_cannot,
-        };
-        self.tell(why, cx);
+        if self.notable() {
+            return true;
+        }
+        self.tell(self.why_no_notes(), cx);
         false
+    }
+
+    fn why_no_notes(&self) -> &'static str {
+        match &self.state {
+            State::Open(doc) if doc.book => self.words.notes_book,
+            State::Open(doc) if doc.draft.is_some() => self.words.notes_forbidden,
+            _ => self.words.notes_cannot,
+        }
     }
 
     pub(super) fn toggle_pens(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1310,7 +1317,7 @@ impl Velina {
             .as_ref()
             .filter(|grip| grip.on.0 == page && n.picked != Some(grip.on))
         {
-            let ring = look::on_page(self.toned);
+            let ring = look::on_page(self.toned, cx);
             let ghost = over(grip.now).rounded(px(3.0)).border_2().border_color(ring);
             out.push(ghost.bg(ring.opacity(0.12)).into_any_element());
         }
@@ -1333,7 +1340,7 @@ impl Velina {
         let grip = self.noting.grip.as_ref();
         let rect = grip.map_or(note.rect, |grip| grip.now);
         let [x0, y0, x1, y1] = doc.seen(page, rect).map(|v| px(v * scale));
-        let ink = look::on_page(self.toned);
+        let ink = look::on_page(self.toned, cx);
         let mut out = vec![
             div()
                 .id("picked")
@@ -1415,7 +1422,7 @@ impl Velina {
             let el = div().absolute().left(x0).top(y0).w(x1 - x0).h(y1 - y0);
             el.rounded(px(3.0))
                 .border_2()
-                .border_color(look::on_page(self.toned))
+                .border_color(look::on_page(self.toned, cx))
                 .into_any_element()
         };
         match *about {
@@ -1802,11 +1809,7 @@ impl Velina {
                 }),
             );
         } else {
-            let why = match &self.state {
-                State::Open(doc) if doc.draft.is_some() => w.notes_forbidden,
-                _ => w.notes_cannot,
-            };
-            rows.push(text(why, 13.0, p.muted).p(u(8.0)).into_any_element());
+            rows.push(text(self.why_no_notes(), 13.0, p.muted).p(u(8.0)).into_any_element());
         }
         let app = cx.entity().downgrade();
         let card = v_flex()
@@ -1853,7 +1856,7 @@ impl Velina {
         if count == 0 {
             return div()
                 .p(u(16.0))
-                .child(text(w.no_notes, 13.0, p.muted))
+                .child(text(if doc.book { w.notes_book } else { w.no_notes }, 13.0, p.muted))
                 .into_any_element();
         }
         let app = cx.entity();
@@ -2027,12 +2030,15 @@ impl Velina {
         .detach();
     }
 
-    /// Asks for the name to sign the notes with.
-    pub(super) fn ask_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Asks for the name to sign the notes with, or for that of a bookmark.
+    pub(super) fn ask_name(&mut self, mark: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
         if !self.commit(window, cx) {
             return;
         }
-        let name = cx.global::<Settings>().author.clone();
+        let name = match mark {
+            Some(ix) => self.marks.get(ix).map(|mark| mark.name.clone()).unwrap_or_default(),
+            None => cx.global::<Settings>().author.clone(),
+        };
         let field = cx.new(|cx| InputState::new(window, cx).default_value(name));
         let heard = cx.subscribe_in(&field, window, |app, _, e: &InputEvent, window, cx| {
             if matches!(e, InputEvent::PressEnter { .. }) {
@@ -2040,22 +2046,26 @@ impl Velina {
             }
         });
         field.update(cx, |field, cx| field.focus(window, cx));
-        self.noting.naming = Some((field, heard));
+        self.noting.naming = Some((field, heard, mark));
         cx.notify();
     }
 
     fn keep_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some((field, _)) = self.noting.naming.take() {
+        if let Some((field, _, mark)) = self.noting.naming.take() {
             let name = field.read(cx).value().trim().to_owned();
-            menu::set(|settings| settings.author = name, cx);
+            match mark {
+                Some(ix) => self.rename_mark(ix, name, cx),
+                None => menu::set(|settings| settings.author = name, cx),
+            }
             self.focus.focus(window, cx);
             cx.notify();
         }
     }
 
     pub(super) fn name_card(&self, p: Pal, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let (field, _) = self.noting.naming.as_ref()?;
+        let (field, _, mark) = self.noting.naming.as_ref()?;
         let w = self.words;
+        let title = if mark.is_some() { w.mark_rename } else { w.name_title };
         let app = cx.entity().downgrade();
         let keep = look::primary("name-keep", w.save_short, None, p, move |_, window, cx| {
             let _ = app.update(cx, |app, cx| app.keep_name(window, cx));
@@ -2075,7 +2085,7 @@ impl Velina {
             let _ = app.update(cx, |app, cx| app.dismiss_note(window, cx));
         });
         let input = Input::new(field)
-            .aria_label(w.name_title)
+            .aria_label(title)
             .px(u(8.0))
             .py(px(0.0))
             .rounded(px(8.0))
@@ -2084,7 +2094,7 @@ impl Velina {
         let card = v_flex()
             .id("name")
             .role(Role::Dialog)
-            .aria_label(w.name_title)
+            .aria_label(title)
             .w(u(380.0))
             .m(u(MARGIN))
             .p(u(20.0))
@@ -2094,8 +2104,8 @@ impl Velina {
             .border_1()
             .border_color(p.line)
             .shadow_lg()
-            .child(text(w.name_title, 16.0, p.text).font_weight(gpui_kit::FontWeight::SEMIBOLD))
-            .child(text(w.name_more, 13.5, p.muted))
+            .child(text(title, 16.0, p.text).font_weight(gpui_kit::FontWeight::SEMIBOLD))
+            .when(mark.is_none(), |s| s.child(text(w.name_more, 13.5, p.muted)))
             .child(div().w_full().mt(u(4.0)).child(Styled::h(input, u(34.0))))
             .child(h_flex().mt(u(12.0)).gap(u(8.0)).justify_end().child(cancel).child(keep));
         let veil = div()

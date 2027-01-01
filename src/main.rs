@@ -26,7 +26,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, Decorations, px, size};
 use std::path::PathBuf;
 
-const START: [f32; 2] = [900.0, 1000.0];
+const START: [f32; 2] = [960.0, 1000.0];
 const MIN: [f32; 2] = [480.0, 400.0];
 
 /// A window with its document, or an empty one.
@@ -128,7 +128,7 @@ fn main() {
     app.run(move |cx| {
         gpui_kit::init(cx);
         let settings = memory::settings();
-        look::apply(look::system_dark(cx), settings.text as f32 / 100.0, cx);
+        look::apply(&settings, cx);
         cx.set_global(settings);
         look::use_system_font(cx);
         app::bind_keys(cx);

@@ -155,7 +155,9 @@ impl Velina {
                         .cursor_pointer()
                         .hover(move |s| s.bg(p.accent.opacity(0.12)))
                         .when(ring, |s| {
-                            s.border_2().rounded(px(2.0)).border_color(look::on_page(self.toned))
+                            s.border_2()
+                                .rounded(px(2.0))
+                                .border_color(look::on_page(self.toned, cx))
                         })
                         .when(stop && part == 0, |s| {
                             s.track_focus(&self.linking.focus).key_context("Link")

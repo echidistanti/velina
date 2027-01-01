@@ -1,6 +1,7 @@
 //! Where each file was left: page, height in the page and zoom. Never anything of its content, nor its password.
 
 use crate::app::{COLUMN, Tab};
+use crate::look::Accent;
 use crate::notes::Face;
 use crate::spread::Spread;
 use crate::tone::Tone;
@@ -17,6 +18,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 #[serde(default)]
 pub struct Settings {
     pub tone: Tone,
+    pub accent: Accent,
+    /// Whether more files share a window, each with its tab.
+    pub tabs: bool,
     /// The size of the text of the window, in hundredths.
     pub text: u32,
     /// The name the notes are signed with, if the reader wrote one.
@@ -43,6 +47,8 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             tone: Tone::Paper,
+            accent: Accent::default(),
+            tabs: true,
             text: 100,
             author: String::new(),
             face: Face::default(),
@@ -138,9 +144,20 @@ pub struct Place {
     pub turn: Turn,
 }
 
+/// A bookmark of the reader.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Mark {
+    pub page: usize,
+    /// How far down the page, from 0 to 1.
+    pub into: f32,
+    pub name: String,
+}
+
 #[derive(Serialize, Deserialize)]
 struct Entry {
     place: Place,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    marks: Vec<Mark>,
     /// When it was last read, to forget the oldest.
     seen: u64,
 }
@@ -170,33 +187,48 @@ fn read(folder: &Path) -> HashMap<String, Entry> {
         .unwrap_or_default()
 }
 
-pub fn recall(path: &Path) -> Option<Place> {
+pub fn recall(path: &Path) -> Option<(Place, Vec<Mark>)> {
     recall_in(&folder()?, path)
 }
 
-pub fn keep(path: &Path, place: Place) -> std::io::Result<()> {
-    match folder() {
-        Some(folder) => keep_in(&folder, path, place),
-        None => Ok(()),
-    }
+/// Writes down the place, changes the bookmarks as they are on the disk now, and gives them back.
+pub fn keep(path: &Path, place: Place, change: impl FnOnce(&mut Vec<Mark>)) -> std::io::Result<Vec<Mark>> {
+    let folder = folder().ok_or(std::io::ErrorKind::NotFound)?;
+    keep_in(&folder, path, place, change)
 }
 
-fn recall_in(folder: &Path, path: &Path) -> Option<Place> {
-    read(folder).remove(&key(path)).map(|e| e.place)
+fn recall_in(folder: &Path, path: &Path) -> Option<(Place, Vec<Mark>)> {
+    read(folder).remove(&key(path)).map(|e| (e.place, e.marks))
 }
 
-fn keep_in(folder: &Path, path: &Path, place: Place) -> std::io::Result<()> {
+fn keep_in(
+    folder: &Path,
+    path: &Path,
+    place: Place,
+    change: impl FnOnce(&mut Vec<Mark>),
+) -> std::io::Result<Vec<Mark>> {
     let _alone = alone(folder);
     let mut all = read(folder);
     let seen = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
-    all.insert(key(path), Entry { place, seen });
+    let key = key(path);
+    let mut marks = all.remove(&key).map(|e| e.marks).unwrap_or_default();
+    change(&mut marks);
+    let entry = Entry {
+        place,
+        marks: marks.clone(),
+        seen,
+    };
+    all.insert(key, entry);
     while all.len() > MOST {
-        let Some(oldest) = all.iter().min_by_key(|(_, e)| e.seen).map(|(k, _)| k.clone()) else {
+        // The bookmarks are the reader's own work: those are not forgotten.
+        let idle = all.iter().filter(|(_, e)| e.marks.is_empty());
+        let Some(oldest) = idle.min_by_key(|(_, e)| e.seen).map(|(k, _)| k.clone()) else {
             break;
         };
         all.remove(&oldest);
     }
-    write(folder, "places", &serde_json::to_vec(&all)?)
+    write(folder, "places", &serde_json::to_vec(&all)?)?;
+    Ok(marks)
 }
 
 /// Written aside and then moved over: a crash half way leaves the old file whole.
@@ -223,8 +255,33 @@ mod tests {
             side: Some(Tab::Index),
             turn: Turn::default().left(),
         };
-        keep_in(home.path(), file, place.clone()).expect("written");
-        assert_eq!(recall_in(home.path(), file), Some(place));
+        keep_in(home.path(), file, place.clone(), |_| {}).expect("written");
+        assert_eq!(recall_in(home.path(), file), Some((place, Vec::new())));
+    }
+
+    #[test]
+    fn bookmarks_outlive_the_place_and_the_other_files() {
+        let home = tempfile::tempdir().expect("a folder");
+        let place: Place = serde_json::from_str(r#"{"page":2,"into":0.0,"zoom":"Width"}"#).expect("read");
+        let mark = Mark {
+            page: 3,
+            into: 0.5,
+            name: "here".into(),
+        };
+        let file = Path::new("/nowhere/book.pdf");
+        keep_in(home.path(), file, place.clone(), |marks| marks.push(mark.clone())).expect("kept");
+        keep_in(home.path(), file, place.clone(), |_| {}).expect("kept");
+        for n in 0..MOST + 1 {
+            keep_in(
+                home.path(),
+                Path::new(&format!("/nowhere/{n}.pdf")),
+                place.clone(),
+                |_| {},
+            )
+            .expect("kept");
+        }
+        assert_eq!(read(home.path()).len(), MOST);
+        assert_eq!(recall_in(home.path(), file), Some((place, vec![mark])));
     }
 
     #[test]
@@ -240,8 +297,8 @@ mod tests {
             side: None,
             turn: Turn::default(),
         };
-        keep_in(home.path(), &there, place.clone()).expect("kept");
-        keep_in(home.path(), Path::new("/nowhere/gone.pdf"), place).expect("kept");
+        keep_in(home.path(), &there, place.clone(), |_| {}).expect("kept");
+        keep_in(home.path(), Path::new("/nowhere/gone.pdf"), place, |_| {}).expect("kept");
         let found = recent_in(home.path());
         assert_eq!(found.len(), 1);
         assert!(found[0].ends_with("there.pdf"));
@@ -262,7 +319,7 @@ mod tests {
                         side: None,
                         turn: Turn::default(),
                     };
-                    keep_in(home, Path::new(&format!("/nowhere/{n}.pdf")), place).expect("kept");
+                    keep_in(home, Path::new(&format!("/nowhere/{n}.pdf")), place, |_| {}).expect("kept");
                 });
             }
         });

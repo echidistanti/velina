@@ -54,6 +54,13 @@ words! {
     thumbnails
     index
     no_index
+    marks
+    mark
+    marked
+    mark_rename
+    mark_delete
+    no_marks
+    notes_book
     fold
     unfold
     page_name
@@ -69,6 +76,10 @@ words! {
     light_night
     light_next
     text_size
+    options
+    accent
+    accents
+    tabs
     scroll_bar
     told_full
     told_alone
@@ -271,12 +282,19 @@ const IT: Words = Words {
     previous_page: "Pagina precedente",
     next_page: "Pagina successiva",
     actual_size: "Dimensione reale (Ctrl+0)",
-    side: "Miniature, indice e note (F9)",
+    side: "Pagine, indice, note e segnalibri (F9)",
     two_pages: "Due pagine affiancate (Ctrl+3)",
     cover: "Copertina da sola (Ctrl+4)",
-    thumbnails: "Miniature",
+    thumbnails: "Pagine",
     index: "Indice",
     no_index: "Questo documento non ha un indice.",
+    marks: "Segnalibri",
+    mark: "Segnalibro (Ctrl+D)",
+    marked: "Segnalibro aggiunto",
+    mark_rename: "Rinomina il segnalibro",
+    mark_delete: "Elimina il segnalibro",
+    no_marks: "Nessun segnalibro. Ctrl+D ne mette uno dove stai leggendo.",
+    notes_book: "In un EPUB non si scrivono note: salvane una copia in PDF e scrivile lì.",
     fold: "Chiudi il capitolo",
     unfold: "Apri il capitolo",
     page_name: "Pagina",
@@ -292,6 +310,10 @@ const IT: Words = Words {
     light_night: "Notte",
     light_next: "Cambia luce",
     text_size: "Testi della finestra",
+    options: "Opzioni",
+    accent: "Colore",
+    accents: "Ottanio Blu Viola Magenta Rosso Verde Grafite",
+    tabs: "Apri i file in schede",
     scroll_bar: "Posizione nel documento",
     told_full: "Ancora F11 per la sola pagina, Esc per uscire",
     told_alone: "Frecce per sfogliare, Esc per uscire",
@@ -470,12 +492,19 @@ const EN: Words = Words {
     previous_page: "Previous page",
     next_page: "Next page",
     actual_size: "Actual size (Ctrl+0)",
-    side: "Thumbnails, contents and notes (F9)",
+    side: "Pages, contents, notes and bookmarks (F9)",
     two_pages: "Two pages side by side (Ctrl+3)",
     cover: "Cover on its own (Ctrl+4)",
-    thumbnails: "Thumbnails",
+    thumbnails: "Pages",
     index: "Contents",
     no_index: "This document has no table of contents.",
+    marks: "Bookmarks",
+    mark: "Bookmark (Ctrl+D)",
+    marked: "Bookmark added",
+    mark_rename: "Rename the bookmark",
+    mark_delete: "Delete the bookmark",
+    no_marks: "No bookmarks yet. Ctrl+D puts one where you are reading.",
+    notes_book: "An EPUB takes no notes: save a copy as PDF and write them there.",
     fold: "Close the chapter",
     unfold: "Open the chapter",
     page_name: "Page",
@@ -491,6 +520,10 @@ const EN: Words = Words {
     light_night: "Night",
     light_next: "Change light",
     text_size: "Window text",
+    options: "Options",
+    accent: "Colour",
+    accents: "Teal Blue Violet Magenta Red Green Graphite",
+    tabs: "Open files in tabs",
     scroll_bar: "Place in the document",
     told_full: "F11 again for the page alone, Esc to leave",
     told_alone: "Arrows turn the pages, Esc leaves",

@@ -58,7 +58,7 @@ impl Velina {
             |app, _, cx| app.toggle_side(cx),
         ))
         // In a narrow window it is in the menu.
-        .when(wide >= px(860.0), |row| {
+        .when(wide >= px(890.0), |row| {
             row.child(self.tool("print", "print", w.print, None, p, cx, |app, window, cx| {
                 app.open_print(window, cx)
             }))
@@ -78,6 +78,17 @@ impl Velina {
         .child(self.tool("next-page", "next", w.next_page, None, p, cx, |app, _, cx| {
             app.turn_page(true, cx)
         }))
+        .when(wide >= px(730.0), |row| {
+            row.child(self.tool(
+                "bookmark",
+                "bookmark",
+                w.mark,
+                Some(self.mark_here().is_some()),
+                p,
+                cx,
+                |app, _, cx| app.toggle_mark(cx),
+            ))
+        })
         .child(line())
         .when(wide >= px(640.0), |row| {
             row.child(
@@ -93,7 +104,7 @@ impl Velina {
             }))
         })
         // In a narrow window these are in the menu.
-        .when(wide >= px(790.0), |row| {
+        .when(wide >= px(820.0), |row| {
             row.child(line())
                 .child(self.tool(
                     "fit-width",
@@ -114,7 +125,7 @@ impl Velina {
                     |app, _, cx| app.set_zoom(Zoom::Page, cx),
                 ))
         })
-        .when(wide >= px(890.0), |row| {
+        .when(wide >= px(920.0), |row| {
             row.child(line())
                 .child(self.tool(
                     "two-pages",
@@ -139,9 +150,9 @@ impl Velina {
                 })
         })
         // Where there is no room for both, turning right three times is turning left.
-        .when(wide >= px(880.0), |row| {
+        .when(wide >= px(910.0), |row| {
             row.child(line())
-                .when(wide >= px(980.0), |row| {
+                .when(wide >= px(1010.0), |row| {
                     row.child(
                         self.tool("turn-left", "turn-left", w.turn_left, None, p, cx, |app, window, cx| {
                             app.turn(false, window, cx)
@@ -163,9 +174,9 @@ impl Velina {
             row.child(self.tool("back", "back", w.back, None, p, cx, |app, _, cx| app.go_back(true, cx)))
                 .child(div().w(u(6.0)).flex_shrink_0())
         })
-        .children(self.save_button(wide >= px(1000.0), p, cx))
+        .children(self.save_button(wide >= px(1030.0), p, cx))
         // In a narrow window it is in the menu, and has its key.
-        .when(doc.has_text() && wide >= px(700.0), |row| {
+        .when(doc.has_text() && wide >= px(730.0), |row| {
             row.child(self.tool(
                 "pens",
                 "pencil",
