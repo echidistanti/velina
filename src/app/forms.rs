@@ -1143,7 +1143,7 @@ impl Velina {
 }
 
 /// A name typed without its ending gets it, unless that is another file, which nobody was asked about.
-fn with_extension(to: PathBuf) -> PathBuf {
+pub(super) fn with_extension(to: PathBuf) -> PathBuf {
     if to.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")) {
         return to;
     }

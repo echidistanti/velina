@@ -1,6 +1,8 @@
 //! The panel for printing: the sheet as it will come out on the left, and what to choose on the right.
 
+use super::forms::with_extension;
 use super::*;
+use crate::draft::{beside, same};
 use crate::look::{control, icon};
 use crate::memory::Printed;
 use crate::press::{self, Errand, Press, Preview, Printer, Skills};
@@ -42,6 +44,11 @@ pub struct Printing {
     /// None until the system has told.
     printers: Option<Vec<Printer>>,
     printer: usize,
+    /// To a file, and not to a printer.
+    pdf: bool,
+    /// Whether it may go to a file, and whether it takes a password now.
+    flat: bool,
+    locked: bool,
     skills: Skills,
     paper: usize,
     which: Which,
@@ -77,7 +84,12 @@ impl Printing {
     }
 
     fn ready(&self) -> bool {
-        !self.sending && !self.sheets.is_empty() && self.printers.as_ref().is_some_and(|all| !all.is_empty())
+        let somewhere = self.pdf || self.printers.as_ref().is_some_and(|all| !all.is_empty());
+        !self.sending && !self.sheets.is_empty() && somewhere
+    }
+
+    fn grey(&self) -> bool {
+        self.kept.grey && !self.pdf
     }
 }
 
@@ -95,6 +107,7 @@ impl Velina {
             return;
         }
         let comic = !doc.has_text();
+        let (flat, locked) = (doc.flattenable(), doc.locked());
         let press = doc.press();
         let (show, drawn) = press.previews();
         cx.spawn(async move |this, cx| {
@@ -142,6 +155,7 @@ impl Velina {
             arrange: Arrange::One,
             actual: false,
             notes: true,
+            whole: false,
         };
         let printing = Printing {
             press,
@@ -156,6 +170,9 @@ impl Velina {
             go: cx.focus_handle(),
             printers: None,
             printer: 0,
+            pdf: false,
+            flat,
+            locked,
             skills,
             paper,
             which: Which::All,
@@ -191,7 +208,13 @@ impl Velina {
                 };
                 let last = printing.kept.printer.as_ref();
                 let at = last.and_then(|last| all.iter().position(|printer| printer.id == *last));
+                // With no printer, a file is where it can go.
+                printing.pdf |= all.is_empty() && printing.flat;
                 printing.printers = Some(all);
+                if printing.pdf {
+                    app.lay_sheets(cx);
+                    return;
+                }
                 app.take_printer(at.unwrap_or(usual), cx);
             });
         })
@@ -258,6 +281,7 @@ impl Velina {
             arrange: printing.arrange,
             actual: printing.actual,
             notes: printing.notes,
+            whole: printing.pdf,
         };
         printing.sheets = printing.order.sheets(&doc.pages);
         printing.side = printing.side.min(printing.sheets.len().saturating_sub(1));
@@ -284,6 +308,10 @@ impl Velina {
     }
 
     fn print(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.printing.as_ref().is_some_and(|printing| printing.pdf) {
+            self.save_pdf(window, cx);
+            return;
+        }
         let Some(printing) = self.printing.as_mut().filter(|printing| printing.ready()) else {
             return;
         };
@@ -331,6 +359,70 @@ impl Velina {
         cx.notify();
     }
 
+    /// Asks where, and writes the sheets there as a file. One stays on the document.
+    fn save_pdf(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(path), Some(printing)) = (self.path.clone(), &mut self.printing) else {
+            return;
+        };
+        if !printing.ready() {
+            return;
+        }
+        let beside = beside(&path, self.words.flat, "pdf");
+        let folder = beside.parent().unwrap_or(Path::new("/")).to_owned();
+        let name = beside.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let picked = cx.prompt_for_new_path(&folder, Some(&name));
+        (printing.sending, printing.failed) = (true, None);
+        let (press, order) = (printing.press.clone(), printing.order.clone());
+        cx.spawn_in(window, async move |this, cx| {
+            let to = match picked.await {
+                Ok(Ok(to)) => to.map(with_extension),
+                // A desktop without file dialogs: next to the file it comes from, under a name nobody has.
+                _ => Some(beside),
+            };
+            // Not over the file it comes from.
+            let to = this.update(cx, |app, cx| {
+                let copy = match &app.state {
+                    State::Open(doc) => doc.copy(),
+                    _ => None,
+                };
+                let original = to
+                    .as_ref()
+                    .is_some_and(|to| same(to, &path) || copy.is_some_and(|copy| copy.is_original(to)));
+                if let Some(printing) = app.printing.as_mut().filter(|_| original || to.is_none()) {
+                    printing.sending = false;
+                    printing.failed = original.then(|| app.words.form_original.into());
+                    cx.notify();
+                }
+                to.filter(|_| !original)
+            });
+            let Ok(Some(to)) = to else {
+                return;
+            };
+            let file = to.clone();
+            let saved = cx
+                .background_executor()
+                .spawn(async move { press.save(&order, &file) })
+                .await;
+            let _ = this.update_in(cx, |app, window, cx| match saved {
+                Ok(()) => {
+                    app.close_print(window, cx);
+                    let name = to.file_name().unwrap_or_default().to_string_lossy();
+                    app.tell(app.words.form_saved.replace('#', &name), cx);
+                }
+                Err(why) => {
+                    let why: SharedString = app.words.form_not_saved.replace('#', &why).into();
+                    match &mut app.printing {
+                        Some(printing) => (printing.sending, printing.failed) = (false, Some(why)),
+                        None => app.tell(why, cx),
+                    }
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
     pub(super) fn print_card(&mut self, p: Pal, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         self.printing.as_ref()?;
         let w = self.words;
@@ -357,7 +449,11 @@ impl Velina {
             let _ = app.update(cx, |app, cx| app.close_print(window, cx));
         });
         let app = cx.entity().downgrade();
-        let name = if printing.sending { w.print_sending } else { w.print_now };
+        let name = match (printing.pdf, printing.sending) {
+            (true, _) => w.save_pdf_now,
+            (false, true) => w.print_sending,
+            (false, false) => w.print_now,
+        };
         // It has the keyboard from the start, also while there is no printer yet.
         let go = control("print-go", Role::Button, name, true, p)
             .track_focus(&printing.go)
@@ -376,11 +472,15 @@ impl Velina {
         let sides = printing.sheets.len();
         let used = if printing.two_sided() { sides.div_ceil(2) } else { sides };
         let used = used * printing.copies(cx) as usize;
+        let used = match printing.pdf {
+            true => w.pages_made.replace('#', &sides.to_string()),
+            false => w.sheets.replace('#', &used.to_string()),
+        };
         let foot = h_flex()
             .w_full()
             .pt(u(12.0))
             .gap(u(8.0))
-            .child(text(w.sheets.replace('#', &used.to_string()), 13.0, p.muted).flex_1())
+            .child(text(used, 13.0, p.muted).flex_1())
             .child(cancel)
             .child(go);
         let right = v_flex()
@@ -449,7 +549,7 @@ impl Velina {
         let (wide, high) = (sw as f32 * by, sh as f32 * by);
         if let Some(sheet) = sheet {
             let pixels = (wide / 16.0 * f32::from(window.rem_size()) * window.scale_factor()).round() as u32;
-            let wanted = (sheet.clone(), printing.notes, printing.kept.grey, pixels);
+            let wanted = (sheet.clone(), printing.notes, printing.grey(), pixels);
             if printing.asked.as_ref() != Some(&wanted) {
                 printing.number = ASKED.fetch_add(1, Ordering::Relaxed);
                 // With its thread gone, the sheet stays white.
@@ -534,22 +634,47 @@ impl Velina {
         };
         let aside = |words: SharedString, ink| text(words, 12.5, ink).pl(u(100.0)).into_any_element();
         let mut out = Vec::new();
+        let all = printing.printers.as_deref().unwrap_or_default();
         match &printing.printers {
-            None => out.push(line(w.printer, text(w.printer_wait, 13.0, p.muted).into_any_element())),
-            Some(all) if all.is_empty() => {
+            None if !printing.pdf => {
+                out.push(line(w.printer, text(w.printer_wait, 13.0, p.muted).into_any_element()));
+            }
+            Some(all) if all.is_empty() && !printing.flat => {
                 out.push(line(w.printer, text(w.printer_none, 13.0, p.warn).into_any_element()));
                 out.push(aside(w.printer_none_more.into(), p.muted));
             }
-            Some(all) => {
-                let names = all.iter().map(|printer| printer.name.clone().into()).collect();
-                let act = |app: &mut Self, at, cx: &mut Context<Self>| app.take_printer(at, cx);
+            _ => {
+                let mut names: Vec<SharedString> = all.iter().map(|printer| printer.name.clone().into()).collect();
+                let file = names.len();
+                if printing.flat {
+                    names.push(w.save_pdf.into());
+                }
+                let at = if printing.pdf { file } else { printing.printer };
+                let act = move |app: &mut Self, at, cx: &mut Context<Self>| {
+                    let Some(printing) = &mut app.printing else {
+                        return;
+                    };
+                    printing.pdf = at == file;
+                    printing.failed = None;
+                    if !printing.pdf {
+                        app.take_printer(at, cx);
+                    }
+                    app.lay_sheets(cx);
+                };
                 out.push(line(
                     w.printer,
-                    self.drop_down("printer", w.printer, names, printing.printer, p, cx, act),
+                    self.drop_down("printer", w.printer, names, at, p, cx, act),
                 ));
             }
         }
-        out.push(line(w.copies, self.copies_row(printing, p, cx)));
+        if !printing.flat {
+            out.push(aside(w.save_pdf_forbidden.into(), p.muted));
+        } else if printing.pdf && printing.locked {
+            out.push(aside(w.save_pdf_unlocked.into(), p.warn));
+        }
+        if !printing.pdf {
+            out.push(line(w.copies, self.copies_row(printing, p, cx)));
+        }
         let which = [Which::All, Which::Here, Which::Some];
         let pages = [w.pages_all, w.pages_here, w.pages_some];
         let at = which.iter().position(|which| *which == printing.which);
@@ -576,32 +701,34 @@ impl Velina {
                 None => {}
             }
         }
-        if printing.arrange == Arrange::Booklet {
-            out.push(line(w.two_sided, text(w.booklet_more, 13.0, p.text).into_any_element()));
-        } else if printing.skills.two_sided {
-            let on = printing.kept.two_sided;
-            let act = |printing: &mut Printing, on| printing.kept.two_sided = on;
-            out.push(line(w.two_sided, switch("two-sided", w.two_sided, on, cx, act)));
+        if !printing.pdf {
+            if printing.arrange == Arrange::Booklet {
+                out.push(line(w.two_sided, text(w.booklet_more, 13.0, p.text).into_any_element()));
+            } else if printing.skills.two_sided {
+                let on = printing.kept.two_sided;
+                let act = |printing: &mut Printing, on| printing.kept.two_sided = on;
+                out.push(line(w.two_sided, switch("two-sided", w.two_sided, on, cx, act)));
+            }
+            if !printing.skills.two_sided {
+                let words = text(w.one_sided_only, 13.0, p.muted).into_any_element();
+                out.push(match printing.arrange {
+                    Arrange::Booklet => aside(w.one_sided_only.into(), p.warn),
+                    _ => line(w.two_sided, words),
+                });
+            }
+            let inks = [w.ink_colour, w.ink_grey];
+            out.push(line(
+                w.ink,
+                segments(
+                    "ink",
+                    &inks,
+                    Some(printing.kept.grey.into()),
+                    p,
+                    cx,
+                    |app, ix, _, cx| app.choose_print(|printing| printing.kept.grey = ix == 1, cx),
+                ),
+            ));
         }
-        if !printing.skills.two_sided {
-            let words = text(w.one_sided_only, 13.0, p.muted).into_any_element();
-            out.push(match printing.arrange {
-                Arrange::Booklet => aside(w.one_sided_only.into(), p.warn),
-                _ => line(w.two_sided, words),
-            });
-        }
-        let inks = [w.ink_colour, w.ink_grey];
-        out.push(line(
-            w.ink,
-            segments(
-                "ink",
-                &inks,
-                Some(printing.kept.grey.into()),
-                p,
-                cx,
-                |app, ix, _, cx| app.choose_print(|printing| printing.kept.grey = ix == 1, cx),
-            ),
-        ));
         if printing.noted {
             let act = |printing: &mut Printing, on| printing.notes = on;
             out.push(line(
@@ -630,26 +757,29 @@ impl Velina {
         if !open {
             return out;
         }
-        let papers = printing
-            .skills
-            .papers
-            .iter()
-            .map(|paper| paper.name.clone().into())
-            .collect();
-        let act = |app: &mut Self, at, cx: &mut Context<Self>| {
-            app.choose_print(
-                |printing| {
-                    printing.paper = at;
-                    // The next printer is asked for the same.
-                    printing.kept.paper = printing.skills.papers.get(at).map(|paper| paper.name.clone());
-                },
-                cx,
-            )
-        };
-        out.push(line(
-            w.paper,
-            self.drop_down("paper", w.paper, papers, printing.paper, p, cx, act),
-        ));
+        // A file with one page to a side has the pages as they are.
+        if !printing.pdf || printing.arrange != Arrange::One {
+            let papers = printing
+                .skills
+                .papers
+                .iter()
+                .map(|paper| paper.name.clone().into())
+                .collect();
+            let act = |app: &mut Self, at, cx: &mut Context<Self>| {
+                app.choose_print(
+                    |printing| {
+                        printing.paper = at;
+                        // The next printer is asked for the same.
+                        printing.kept.paper = printing.skills.papers.get(at).map(|paper| paper.name.clone());
+                    },
+                    cx,
+                )
+            };
+            out.push(line(
+                w.paper,
+                self.drop_down("paper", w.paper, papers, printing.paper, p, cx, act),
+            ));
+        }
         let at = Arrange::ALL.iter().position(|each| *each == printing.arrange);
         out.push(line(
             w.per_side,
@@ -658,7 +788,7 @@ impl Velina {
             }),
         ));
         // A scan has no size of its own.
-        if printing.arrange == Arrange::One && !printing.comic {
+        if printing.arrange == Arrange::One && !printing.comic && !printing.pdf {
             let sizes = [w.size_fit, w.size_actual];
             out.push(line(
                 w.print_size,

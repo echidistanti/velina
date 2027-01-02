@@ -187,6 +187,7 @@ mod tests {
                 arrange,
                 actual: false,
                 notes: true,
+                whole: false,
             },
         };
         let words = |arrange, two_sided| {

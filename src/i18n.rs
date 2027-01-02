@@ -216,6 +216,12 @@ words! {
     size_fit
     size_actual
     sheets
+    save_pdf
+    save_pdf_now
+    save_pdf_unlocked
+    save_pdf_forbidden
+    pages_made
+    flat
     side_previous
     side_next
     services
@@ -464,6 +470,12 @@ const IT: Words = Words {
     size_fit: "Adatta al foglio",
     size_actual: "Reale",
     sheets: "Fogli: #",
+    save_pdf: "Salva come PDF",
+    save_pdf_now: "Salva…",
+    save_pdf_unlocked: "La copia sarà senza password",
+    save_pdf_forbidden: "L’autore non permette di modificare questo file: non si può salvarne una copia",
+    pages_made: "Pagine: #",
+    flat: "(piatto)",
     side_previous: "Facciata precedente",
     side_next: "Facciata successiva",
     services: "Servizi",
@@ -688,6 +700,12 @@ const EN: Words = Words {
     size_fit: "Fit the paper",
     size_actual: "Actual",
     sheets: "Sheets: #",
+    save_pdf: "Save as PDF",
+    save_pdf_now: "Save…",
+    save_pdf_unlocked: "The copy will have no password",
+    save_pdf_forbidden: "The author does not allow this file to be changed: no copy of it can be saved",
+    pages_made: "Pages: #",
+    flat: "(flat)",
     side_previous: "Previous side",
     side_next: "Next side",
     services: "Services",

@@ -36,6 +36,8 @@ pub struct Order {
     /// As big as they are, and not as the paper allows. Only with one page to a side.
     pub actual: bool,
     pub notes: bool,
+    /// For a file, and not for paper: with one page to a side, the sheet is the page.
+    pub whole: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -89,6 +91,20 @@ impl Order {
         };
         let some = |pages: &[usize]| -> Vec<Option<usize>> { pages.iter().copied().map(Some).collect() };
         match self.arrange {
+            Arrange::One if self.whole => (self.pages.iter())
+                .filter_map(|&page| {
+                    let &(w, h) = sizes.get(page)?;
+                    let placed = Placed {
+                        page,
+                        scale: 1.0,
+                        at: (0.0, 0.0),
+                    };
+                    Some(Sheet {
+                        size: (f64::from(w), f64::from(h)),
+                        placed: vec![placed],
+                    })
+                })
+                .collect(),
             Arrange::One => (self.pages.chunks(1))
                 .map(|on| side(sheet(wide(on.first())), 1, 1, 0.0, &some(on)))
                 .collect(),
@@ -386,6 +402,7 @@ mod tests {
             arrange,
             actual: false,
             notes: true,
+            whole: false,
         }
     }
 

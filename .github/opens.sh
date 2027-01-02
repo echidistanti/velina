@@ -256,6 +256,18 @@ xdotool key ctrl+q; wait $pid || true
 marked="$(python3 -c "import json; print([m['name'] for f, e in json.load(open('$VELINA_HOME/places.json')).items() if f.endswith('book.epub') for m in e.get('marks', [])])")"; echo "$marked"
 opened="$(python3 -c "import json; print(sorted(f.rsplit('/')[-1] for f in json.load(open('$VELINA_HOME/places.json')) if f.endswith('.epub')))")"; echo "$opened"
 
+# With no printer, the panel saves a flat file; with no file dialog, next to the one it comes from.
+printf '#!/bin/sh\nexit 0\n' > "$cups/lpstat"
+PATH="$cups:$PATH" "$app" "$forms/noted.pdf" >> "$out/log.txt" 2>&1 & pid=$!; sleep 10
+xdotool windowactivate --sync "$(xdotool search --onlyvisible --class velina | head -1)" || true
+xdotool key ctrl+p; sleep 5
+import -window root "$out/46-save-pdf.png"
+xdotool key Return; sleep 5
+import -window root "$out/47-saved-pdf.png"
+xdotool key ctrl+q; wait $pid || true
+flat="$(python3 -c "import sys, pypdf; r = pypdf.PdfReader(sys.argv[1]); print(len(r.pages), sum(len(p.get('/Annots') or []) for p in r.pages))" "$forms/noted (flat).pdf" || true)"; echo "$flat"
+
+
 # Last, so that the pictures are all there to look at.
 test "$marked" = "['Second chapter']"
 test "$opened" = "['book.epub', 'other.epub']"
@@ -263,6 +275,7 @@ grep -q "line 3" <<< "$copied"
 grep -q "'/Highlight', 'mine'" <<< "$noted"; grep -q "'/Ink'" <<< "$noted"
 test "$told" = "-d Home -n 1 -t noted.pdf -o media=A4 -o sides=one-sided -o collate=true -o print-scaling=none -o fit-to-page=false"
 test "$printed" = "[[595, 842], [595, 842], [595, 842]]"
+test "$flat" = "3 0"
 test "$closed" = "[2]"
 test "$followed" = "[2]"
 test "$rotated" = "[90, 90, 90]"

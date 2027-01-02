@@ -284,6 +284,8 @@ impl Velina {
             .accessibility_label(name)
             .tooltip(name)
             .ghost()
+            // Round under the pointer too, as the ground it lies on.
+            .rounded(px(999.0))
             .w(u(40.0))
             .h(u(34.0))
             // The library leaves room for words, and the icon would be squeezed.

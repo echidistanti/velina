@@ -10,7 +10,9 @@ use image::Frame;
 use pdfcraft_cos::{CosError, Dict, Document as Cos, Object, Stream};
 use pdfcraft_render::{PageRenderer, RenderConfig};
 use std::collections::HashMap;
+use std::io::Write as _;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::Path;
 use std::sync::{Arc, mpsc};
 
 #[cfg(not(windows))]
@@ -157,19 +159,45 @@ impl Press {
     /// Prepares the sheets and hands them to the printer. Slow: not for the thread of the window.
     pub fn send(&self, errand: &Errand) -> Result<(), String> {
         let order = &errand.order;
-        let make = || {
-            let plates = self.read()?;
-            let sheets = order.sheets(&plates.sizes());
-            let pdf = plates.sheets(&sheets, order.notes, true).map_err(|e| e.to_string())?;
-            Ok::<_, String>((pdf, sheets))
-        };
-        let (pdf, sheets) = catch_unwind(AssertUnwindSafe(make)).map_err(|_| "the file is damaged")??;
+        let (pdf, sheets) = self.made(order, true)?;
         let sides = sides(order.arrange, errand.two_sided, &sheets);
         #[cfg(not(windows))]
         let given = cups::hand_over(&pdf, errand, sides);
         #[cfg(windows)]
         let given = spool::hand_over(&pdf, errand, sides);
         given
+    }
+
+    /// The same sheets in a file, as they are seen: what was written is part of the page, and the words stay words.
+    /// Slow: not for the thread of the window.
+    pub fn save(&self, order: &Order, to: &Path) -> Result<(), String> {
+        let (pdf, _) = self.made(order, false)?;
+        let folder = to.parent().filter(|f| !f.as_os_str().is_empty());
+        #[cfg_attr(not(unix), allow(unused_mut))]
+        let mut builder = tempfile::Builder::new();
+        #[cfg(unix)]
+        builder.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o666));
+        // Whole or not at all.
+        let write = || -> std::io::Result<()> {
+            let mut file = builder.tempfile_in(folder.unwrap_or(Path::new(".")))?;
+            file.write_all(&pdf)?;
+            file.as_file().sync_all()?;
+            file.persist(to)?;
+            Ok(())
+        };
+        write().map_err(|e| e.to_string())
+    }
+
+    fn made(&self, order: &Order, upright: bool) -> Result<(Vec<u8>, Vec<Sheet>), String> {
+        let make = || {
+            let plates = self.read()?;
+            let sheets = order.sheets(&plates.sizes());
+            let pdf = plates
+                .sheets(&sheets, order.notes, upright)
+                .map_err(|e| e.to_string())?;
+            Ok::<_, String>((pdf, sheets))
+        };
+        catch_unwind(AssertUnwindSafe(make)).map_err(|_| "the file is damaged")?
     }
 
     /// Starts a thread that draws the sides of the sheets as they are asked for. Of more asked for at once, only the last.
@@ -330,7 +358,6 @@ fn page_of(cos: &mut Cos, shelf: &mut Shelf, page: usize) -> Dict {
 mod tests {
     use super::*;
     use crate::document::Document;
-    use std::path::Path;
 
     fn order(pages: Vec<usize>, arrange: Arrange) -> Order {
         Order {
@@ -339,6 +366,7 @@ mod tests {
             arrange,
             actual: false,
             notes: true,
+            whole: false,
         }
     }
 
@@ -444,5 +472,26 @@ mod tests {
         let name = pdfcraft_forms::FieldValue::Text("Mario Rossi".into());
         doc.fill(0, &name).expect("it is written");
         assert!(seen(&doc.press(), &order, 0, false) != empty);
+    }
+
+    #[test]
+    fn a_saved_copy_is_flat_and_keeps_the_size_of_its_pages() {
+        let home = tempfile::tempdir().expect("a folder");
+        for name in ["noted.pdf", "form.pdf"] {
+            let press = sample(name);
+            let sizes = press.read().expect("it is read").sizes();
+            let mut order = order((0..sizes.len()).collect(), Arrange::One);
+            order.whole = true;
+            let to = home.path().join(name);
+            press.save(&order, &to).expect("saved");
+            let cos = Cos::open(Arc::new(std::fs::read(&to).expect("there"))).expect("a PDF");
+            assert_eq!(Plates::Pdf(Box::new(cos.clone())).sizes(), sizes);
+            let root = cos.get(cos.root().expect("a root"));
+            assert!(root.as_dict().expect("a dictionary").get(b"AcroForm").is_none());
+            for page in pdfcraft_model::pages(&cos) {
+                let page = cos.get(page.obj);
+                assert!(page.as_dict().expect("a dictionary").get(b"Annots").is_none());
+            }
+        }
     }
 }
