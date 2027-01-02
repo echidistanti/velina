@@ -460,12 +460,6 @@ impl Document {
         rights.is_none_or(|rights| rights.print())
     }
 
-    /// Whether a flat copy may be made of it, which has none of the author's restrictions.
-    pub fn flattenable(&self) -> bool {
-        let rights = self.draft.as_ref().and_then(|draft| draft.cos.permissions());
-        rights.is_none_or(|rights| rights.modify())
-    }
-
     /// Whether it takes a password to be opened.
     pub fn locked(&self) -> bool {
         matches!(&self.source, Source::Pdf { config, .. } if config.password.is_some())

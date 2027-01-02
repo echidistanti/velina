@@ -46,8 +46,7 @@ pub struct Printing {
     printer: usize,
     /// To a file, and not to a printer.
     pdf: bool,
-    /// Whether it may go to a file, and whether it takes a password now.
-    flat: bool,
+    /// Whether the file takes a password now.
     locked: bool,
     skills: Skills,
     paper: usize,
@@ -107,7 +106,7 @@ impl Velina {
             return;
         }
         let comic = !doc.has_text();
-        let (flat, locked) = (doc.flattenable(), doc.locked());
+        let locked = doc.locked();
         let press = doc.press();
         let (show, drawn) = press.previews();
         cx.spawn(async move |this, cx| {
@@ -171,7 +170,6 @@ impl Velina {
             printers: None,
             printer: 0,
             pdf: false,
-            flat,
             locked,
             skills,
             paper,
@@ -209,7 +207,7 @@ impl Velina {
                 let last = printing.kept.printer.as_ref();
                 let at = last.and_then(|last| all.iter().position(|printer| printer.id == *last));
                 // With no printer, a file is where it can go.
-                printing.pdf |= all.is_empty() && printing.flat;
+                printing.pdf |= all.is_empty();
                 printing.printers = Some(all);
                 if printing.pdf {
                     app.lay_sheets(cx);
@@ -639,16 +637,10 @@ impl Velina {
             None if !printing.pdf => {
                 out.push(line(w.printer, text(w.printer_wait, 13.0, p.muted).into_any_element()));
             }
-            Some(all) if all.is_empty() && !printing.flat => {
-                out.push(line(w.printer, text(w.printer_none, 13.0, p.warn).into_any_element()));
-                out.push(aside(w.printer_none_more.into(), p.muted));
-            }
             _ => {
                 let mut names: Vec<SharedString> = all.iter().map(|printer| printer.name.clone().into()).collect();
                 let file = names.len();
-                if printing.flat {
-                    names.push(w.save_pdf.into());
-                }
+                names.push(w.save_pdf.into());
                 let at = if printing.pdf { file } else { printing.printer };
                 let act = move |app: &mut Self, at, cx: &mut Context<Self>| {
                     let Some(printing) = &mut app.printing else {
@@ -667,9 +659,7 @@ impl Velina {
                 ));
             }
         }
-        if !printing.flat {
-            out.push(aside(w.save_pdf_forbidden.into(), p.muted));
-        } else if printing.pdf && printing.locked {
+        if printing.pdf && printing.locked {
             out.push(aside(w.save_pdf_unlocked.into(), p.warn));
         }
         if !printing.pdf {

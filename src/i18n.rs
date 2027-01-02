@@ -189,8 +189,6 @@ words! {
     print_forbidden
     printer
     printer_wait
-    printer_none
-    printer_none_more
     copies
     copies_less
     copies_more
@@ -219,7 +217,6 @@ words! {
     save_pdf
     save_pdf_now
     save_pdf_unlocked
-    save_pdf_forbidden
     pages_made
     flat
     side_previous
@@ -443,8 +440,6 @@ const IT: Words = Words {
     print_forbidden: "L’autore non permette di stampare questo file",
     printer: "Stampante",
     printer_wait: "Cerco le stampanti…",
-    printer_none: "Nessuna stampante",
-    printer_none_more: "Aggiungine una nelle impostazioni del sistema, poi riapri questo pannello.",
     copies: "Copie",
     copies_less: "Una copia in meno",
     copies_more: "Una copia in più",
@@ -473,7 +468,6 @@ const IT: Words = Words {
     save_pdf: "Salva come PDF",
     save_pdf_now: "Salva…",
     save_pdf_unlocked: "La copia sarà senza password",
-    save_pdf_forbidden: "L’autore non permette di modificare questo file: non si può salvarne una copia",
     pages_made: "Pagine: #",
     flat: "(piatto)",
     side_previous: "Facciata precedente",
@@ -673,8 +667,6 @@ const EN: Words = Words {
     print_forbidden: "The author does not allow this file to be printed",
     printer: "Printer",
     printer_wait: "Looking for printers…",
-    printer_none: "No printer",
-    printer_none_more: "Add one in the settings of the system, then open this panel again.",
     copies: "Copies",
     copies_less: "One copy less",
     copies_more: "One copy more",
@@ -703,7 +695,6 @@ const EN: Words = Words {
     save_pdf: "Save as PDF",
     save_pdf_now: "Save…",
     save_pdf_unlocked: "The copy will have no password",
-    save_pdf_forbidden: "The author does not allow this file to be changed: no copy of it can be saved",
     pages_made: "Pages: #",
     flat: "(flat)",
     side_previous: "Previous side",
