@@ -69,6 +69,8 @@ Type where the form wants it, go on with <kbd>Tab</kbd>, undo with <kbd>Ctrl</kb
 
 <kbd>Ctrl</kbd>+<kbd>P</kbd> shows the sheet as it will come out: on both sides or one, in colour or not, all the pages or some, such as "1-5, 8". Two or four pages can share a side, or make a booklet to be folded in the middle. Your notes are printed or left out, as you like, and the paper is white even when you read at night. Comics are printed too.
 
+In the list of the printers there is also *Save as PDF*: the pages you chose go in a new file, with your notes and what you wrote in the forms as part of the page, and the words still words. Links and contents are not kept.
+
 <p align="center">
   <img src="docs/print.png" width="80%" alt="The panel for printing, with a side of a booklet on the left and the choices on the right">
 </p>

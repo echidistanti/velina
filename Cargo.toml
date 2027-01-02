@@ -1,6 +1,6 @@
 [package]
 name = "velina"
-version = "0.6.0"
+version = "0.7.0"
 edition = "2024"
 rust-version = "1.95"
 description = "A reader of PDFs, books and comics, to read and to study with"
@@ -53,7 +53,8 @@ winresource = "0.1.34"
 debug = "line-tables-only"
 
 [profile.release]
-lto = "thin"
+lto = "fat"
+codegen-units = 1
 strip = true
 
 # The same patched crates PdfCraft builds its renderer with: they do not carry over to who depends on it.
